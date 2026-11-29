@@ -6,8 +6,29 @@ function vocalClip(){
  const clips=song()?.vocalPractice?.clips||[];
  return clips.find(clip=>clip.id===vocalClipId)||clips[0];
 }
+function vocalPartGroups(clip){
+ const groups=[],byNotes=new Map();
+ for(const part of clip.parts){
+  const signature=JSON.stringify(part.notes.map(note=>[
+   note.start,note.duration,note.midi,note.syllable??'',note.bar??null,note.beats??null
+  ]));
+  const existing=part.notes.length&&byNotes.get(signature);
+  if(existing)existing.voices.push(part);
+  else{
+   const group={...part,voices:[part]};
+   groups.push(group);
+   if(part.notes.length)byNotes.set(signature,group);
+  }
+ }
+ for(const group of groups)if(group.voices.length>1){
+  const roles=[...new Set(group.voices.map(part=>vocalRoleLabel(part.role)))].join(' / ');
+  group.role=tr('齐唱 · {0}').replace('{0}',roles);
+ }
+ return groups;
+}
 function vocalParts(clip){
- return vocalPartId?clip.parts.filter(part=>part.id===vocalPartId):clip.parts;
+ const groups=vocalPartGroups(clip);
+ return vocalPartId?groups.filter(group=>group.voices.some(part=>part.id===vocalPartId)):groups;
 }
 function vocalDuration(clip){
  if(clip.rangeEnd!==undefined)return clip.rangeEnd;
@@ -138,11 +159,20 @@ function renderVocalPractice(){
  $('#singingList').classList.add('hidden');
  $('#singingContext').classList.add('hidden');
  const panel=$('#vocalPractice'),clips=song()?.vocalPractice?.clips||[];
+ if(vocalRun&&vocalRun.units.some(unit=>!clips.includes(unit.clip))){
+  vocalStop();
+  const byId=new Map(clips.map(clip=>[clip.id,clip]));
+  const units=vocalRun.units.map(unit=>({...unit,clip:byId.get(unit.clip.id)}));
+  const previous={...vocalRun.previous,clip:byId.get(vocalRun.previous.clip.id)};
+  vocalRun=previous.clip&&units.every(unit=>unit.clip)?buildVocalRun(units,previous):null;
+ }
  const clip=vocalClip();
  if(!clip)return;
  panel.classList.remove('hidden');
  if(!vocalRun)vocalClipId=clip.id;
- if(!clip.parts.some(part=>part.id===vocalPartId))vocalPartId='';
+ const groups=vocalPartGroups(clip);
+ const selectedGroup=groups.find(group=>group.voices.some(part=>part.id===vocalPartId));
+ if(vocalPartId)vocalPartId=selectedGroup?.id||'';
  const parts=vocalParts(clip),end=vocalDuration(clip);
  const hasNotes=parts.some(part=>part.notes.length);
  const listTop=$('#vocalPassageList')?.scrollTop||0;
@@ -159,7 +189,7 @@ function renderVocalPractice(){
     ${vocalRun?`<p class="vocal-run-label">${esc(clip.firstTitle)} → ${esc(clip.lastTitle)}</p>`:''}
     <span id="vocalActiveSection" class="vocal-active-section" hidden></span>
    </div>
-   <label>声部<select id="vocalPart"><option value="">合听</option>${clip.parts.map(part=>`<option value="${esc(part.id)}" ${part.id===vocalPartId?'selected':''}>${esc(vocalRoleLabel(part.role))}</option>`).join('')}</select></label>
+   <label>声部<select id="vocalPart"><option value="">合听</option>${groups.map(part=>`<option value="${esc(part.id)}" ${part.id===vocalPartId?'selected':''}>${esc(vocalRoleLabel(part.role))}</option>`).join('')}</select></label>
    <div class="vocal-player">
     <button id="vocalPlay" data-action="vocal-play" class="gold" ${hasNotes?'':'disabled'}>开始试听</button>
     <label class="vocal-scrub"><span>试听进度</span><input id="vocalProgress" aria-label="试听进度" type="range" min="0" max="${end}" step=".01" value="${vocalAt}" ${hasNotes?'':'disabled'}></label>
@@ -213,22 +243,42 @@ function editVocalNote(partId,noteId){
  const clip=source?.clip||vocalClip(),voice=source?.voice||clip?.parts.find(part=>part.id===partId);
  const note=source?.note||voice?.notes.find(item=>item.id===noteId);
  if(!note)return;
+ const displayedClip=vocalClip(),displayedVoice=displayedClip.parts.find(part=>part.id===partId);
+ const group=vocalPartGroups(displayedClip).find(group=>group.voices.includes(displayedVoice));
+ if(!group)return;
+ const noteIndex=displayedVoice.notes.findIndex(item=>item.id===noteId);
+ const sources=group.voices.map(part=>{
+  const entry=currentRun?currentRun.notes.get(part.notes[noteIndex]?.id):{clip,voice:part,note:part.notes[noteIndex]};
+  return entry&&{...entry,id:part.id,role:part.role};
+ });
+ if(sources.some(entry=>!entry?.note))return;
+ const scope=sources.length>1?ui`<label class="field"><span>修改声部</span><select id="vocalEditScope"><option value="">全部同音声部</option>${sources.map(part=>`<option value="${esc(part.id)}">${esc(vocalRoleLabel(part.role))}</option>`).join('')}</select></label>`:'';
  vocalStop();
- modal(tr('编辑音符'),ui`<label class="field"><span>音高（MIDI）</span><input id="vocalMidi" type="number" min="0" max="127" value="${note.midi}"></label>
+ modal(tr('编辑音符'),ui`${scope}<label class="field"><span>音高（MIDI）</span><input id="vocalMidi" type="number" min="0" max="127" value="${note.midi}"></label>
  ${note.bar?'<p>'+vocalBarName(note.bar)+'</p>':''}
  ${note.beats===undefined?'':ui`<label class="field"><span>音符时值</span><select id="vocalBeats">${vocalWrittenValues.map(([value,label])=>`<option value="${value}" ${value===note.beats?'selected':''}>${tr(label)}</option>`).join('')}</select></label>`}
  <label class="field"><span>歌词音节</span><input id="vocalSyllable" maxlength="80" value="${esc(note.syllable)}"></label>
  <div class="dialogactions"><button id="saveVocalNote" class="gold">保存</button></div>`);
  $('#saveVocalNote').onclick=()=>{
-  const next={...note,midi:$('#vocalMidi').valueAsNumber,syllable:$('#vocalSyllable').value.trim()};
-  if(note.beats!==undefined){
-   next.beats=Number($('#vocalBeats').value);
-   next.start=note.start;
-   next.duration=Math.round(note.duration*next.beats/note.beats*1000)/1000;
-  }
-  if(!C.validVocalNote(next)){toast(tr('音符的音高或时间无效。'));return;}
-  if(vocalRun!==currentRun||!song()?.vocalPractice?.clips.includes(clip))return;
-  mutate(()=>{Object.assign(note,next);voice.notes.sort((a,b)=>a.start-b.start);},false);
+  if(vocalRun!==currentRun||sources.some(entry=>!song()?.vocalPractice?.clips.includes(entry.clip)))return;
+  const selectedVoice=sources.length>1?$('#vocalEditScope').value:sources[0].id;
+  const targets=selectedVoice?sources.filter(entry=>entry.id===selectedVoice):sources;
+  if(!targets.length)return;
+  const changes=targets.map(entry=>{
+   const next={...entry.note,midi:$('#vocalMidi').valueAsNumber,syllable:$('#vocalSyllable').value.trim()};
+   if(note.beats!==undefined){
+    next.beats=Number($('#vocalBeats').value);
+    next.duration=Math.round(entry.note.duration*next.beats/entry.note.beats*1000)/1000;
+   }
+   return {entry,next};
+  });
+  if(changes.some(({next})=>!C.validVocalNote(next))){toast(tr('音符的音高或时间无效。'));return;}
+  mutate(()=>{
+   for(const {entry,next} of changes){
+    Object.assign(entry.note,next);
+    entry.voice.notes.sort((a,b)=>a.start-b.start);
+   }
+  },false);
   if(currentRun)vocalRun=buildVocalRun(currentRun.units,currentRun.previous);
   closeModal();renderVocalPractice();
  };

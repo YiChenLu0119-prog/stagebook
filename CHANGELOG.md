@@ -1,5 +1,11 @@
 # Changelog
 
+## 10.1.2 — 2026-11-30
+
+- Show exactly matching voice lines once as a unison group, retaining all original voice identities and editable source parts. Octave, rhythm, lyric, and note-value differences remain separate.
+- Edit a unison group together or select one source voice. Keep connected-passage previews in sync after Undo.
+- Revise the separate Hamilton production with source-checked voice grouping and selected note-value corrections. Withdraw one mismatched Wait for It example from playback and keep its original data in the review archive. The remaining extracted voice data is a draft, not a fully verified performing score.
+
 ## 10.1.1 — 2026-11-18
 
 - Select an existing light cue by time and label, then edit or delete it directly beside the timeline. Cue deletion can be undone.

@@ -2,7 +2,7 @@
 
 Stagebook is an offline workspace for blocking and rehearsing musical theatre, plays, and student productions. Time an entrance against a lyric, give actors the same stage plan to practise from, and put the next lighting cue on a screen at the desk.
 
-**[Download Stagebook 10.1.1](https://github.com/YiChenLu0119-prog/stagebook/releases/download/v10.1.1/Stagebook-v10.1.1-offline.zip)** · [Hamilton production](#try-the-hamilton-production) · [FAQ](#faq) · [Release notes](https://github.com/YiChenLu0119-prog/stagebook/releases/tag/v10.1.1) · [Roadmap](docs/ROADMAP.md)
+**[Download Stagebook 10.1.2](https://github.com/YiChenLu0119-prog/stagebook/releases/download/v10.1.2/Stagebook-v10.1.2-offline.zip)** · [Hamilton production](#try-the-hamilton-production) · [FAQ](#faq) · [Release notes](https://github.com/YiChenLu0119-prog/stagebook/releases/tag/v10.1.2) · [Roadmap](docs/ROADMAP.md)
 
 ![Stagebook 10.1 Edit workspace showing the stage, lyrics, step notes, and timed actor tracks](docs/images/v10.1/blocking.jpg)
 
@@ -32,7 +32,7 @@ Choose your role in **Walkthrough** to see your current action, the time until y
 <details>
 <summary><strong>Singers · Find your entrance and practise harmony</strong></summary>
 
-In **Sing**, highlight your roles while keeping the other singers' lines visible. Jump to your next entrance, slow playback, or open a lyric’s **⋯ → My note** to leave a reminder in your browser. For songs with voice data, **Harmony practice** shows a continuous staff. Hear one part, listen to all parts together, or practise a range of connected passages. Editable voice data travels with the production.
+In **Sing**, highlight your roles while keeping the other singers' lines visible. Jump to your next entrance, slow playback, or open a lyric’s **⋯ → My note** to leave a reminder in your browser. For songs with voice data, **Harmony practice** shows a continuous staff. Hear one part, listen to all parts together, or practise a range of connected passages. Exact unison lines share one staff while keeping the original voices editable. Editable voice data travels with the production.
 
 ![Harmony practice with a continuous staff and controls for listening to and rehearsing voice parts](docs/images/v10.1/harmony.jpg)
 
@@ -58,7 +58,7 @@ Attach a recording to a song, scrub to the section you want, or open the player 
 
 ## Try the Hamilton production
 
-[Download the complete 17-song Hamilton production ZIP](https://github.com/YiChenLu0119-prog/stagebook/releases/download/v10.1.1/Hamilton-17-song-production-lyrics-revised.zip) (about 323 MB). It includes audio, timed lyrics, editable voice practice data, and blocking for **Alexander Hamilton** and **My Shot**. The opening number also includes a lighting cue and full-song rehearsal video. The library includes three saved production snapshots and a separate reference entry for the opening number. The November 29 update corrects 13 lyric rows across seven songs against the original cast album booklets. The package contains a review record under **演出资料/技术资料/lyrics-review.json**.
+[Download the complete 17-song Hamilton production ZIP](https://github.com/YiChenLu0119-prog/stagebook/releases/download/v10.1.2/Hamilton-17-song-production-vocal-reviewed.zip) (about 323 MB). It includes audio, timed lyrics, editable voice practice data, and blocking for **Alexander Hamilton** and **My Shot**. The opening number also includes a lighting cue and full-song rehearsal video. The library includes three saved production snapshots and a separate reference entry for the opening number. The November 29 lyric corrections remain included. The November 30 voice-data review fixes selected source-checked group labels, a pitch, and written note values; replaces a mixed female/male line with the corresponding male line; and withdraws a mismatched Wait for It example from playback. Exact unison lines are displayed together in Stagebook 10.1.2. Review records and the original changed excerpts are under **演出资料/技术资料/**. Most extracted voice data still requires musical review; this package is not a fully verified performing score.
 
 To use the latest Stagebook version with this production, open the new **Stagebook.html** and choose **⋯ → Import → Import production ZIP**.
 
