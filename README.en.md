@@ -58,7 +58,7 @@ Attach a recording to a song, scrub to the section you want, or open the player 
 
 ## Try the Hamilton production
 
-[Download the complete 17-song Hamilton production ZIP](https://github.com/YiChenLu0119-prog/stagebook/releases/download/v10.1.0/Hamilton-17-song-production.zip) (about 321 MB). It includes audio, timed lyrics, editable voice practice data, and blocking for **Alexander Hamilton** and **My Shot**. The opening number also includes a lighting cue and full-song rehearsal video. The library includes three saved production snapshots and a separate reference entry for the opening number.
+[Download the complete 17-song Hamilton production ZIP](https://github.com/YiChenLu0119-prog/stagebook/releases/download/v10.1.1/Hamilton-17-song-production-lyrics-revised.zip) (about 323 MB). It includes audio, timed lyrics, editable voice practice data, and blocking for **Alexander Hamilton** and **My Shot**. The opening number also includes a lighting cue and full-song rehearsal video. The library includes three saved production snapshots and a separate reference entry for the opening number. The November 29 update corrects 13 lyric rows across seven songs against the original cast album booklets. The package contains a review record under **演出资料/技术资料/lyrics-review.json**.
 
 To use the latest Stagebook version with this production, open the new **Stagebook.html** and choose **⋯ → Import → Import production ZIP**.
 
