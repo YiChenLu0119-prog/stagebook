@@ -8,6 +8,13 @@ final class DesktopFileRegistry {
     private var directories: [String: URL] = [:]
     private let fm = FileManager.default
     private let recentKey = "StagebookRecentProductionsV1"
+    private let customStorageKey = "StagebookCustomStoragePathV1"
+    private let defaultStorageOverride: URL?
+    private var overrideCustomStoragePath: String?
+
+    init(defaultStorageOverride: URL? = nil) {
+        self.defaultStorageOverride = defaultStorageOverride
+    }
 
     struct RecentEntry: Codable {
         let path: String
@@ -144,6 +151,270 @@ final class DesktopFileRegistry {
     func clearRecent() {
         UserDefaults.standard.removeObject(forKey: recentKey)
     }
+
+    // MARK: - Managed App Storage
+
+    func deletePath(dirId: String, relPath: String) throws -> Bool {
+        if relPath.isEmpty {
+            throw NSError(domain: "StagebookDesktop", code: 7, userInfo: [NSLocalizedDescriptionKey: "Cannot delete root directory"])
+        }
+        let url = try resolveSafeURL(dirId: dirId, relPath: relPath)
+        guard fm.fileExists(atPath: url.path) else {
+            return false
+        }
+        try fm.removeItem(at: url)
+        return true
+    }
+
+    func defaultStorageURL() -> URL {
+        let base: URL
+        if let override = defaultStorageOverride {
+            base = override
+        } else {
+            let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+            base = appSupport.appendingPathComponent("Stagebook/Library", isDirectory: true)
+        }
+        try? fm.createDirectory(at: base, withIntermediateDirectories: true)
+        return base.resolvingSymlinksInPath().standardizedFileURL
+    }
+
+    func activeStorageURL() -> URL {
+        let defURL = defaultStorageURL()
+        let savedPath: String? = defaultStorageOverride != nil
+            ? overrideCustomStoragePath
+            : UserDefaults.standard.string(forKey: customStorageKey)
+        if let customPath = savedPath?.trimmingCharacters(in: .whitespacesAndNewlines), !customPath.isEmpty {
+            let candidate = URL(fileURLWithPath: customPath, isDirectory: true)
+            try? fm.createDirectory(at: candidate, withIntermediateDirectories: true)
+            let canonical = candidate.resolvingSymlinksInPath().standardizedFileURL
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: canonical.path, isDirectory: &isDir), isDir.boolValue {
+                return canonical
+            }
+        }
+        return defURL
+    }
+
+    func getStorageInfo() -> [String: Any] {
+        let defURL = defaultStorageURL()
+        let activeURL = activeStorageURL()
+        let reg = registerDirectory(activeURL)
+        let hasManifest = fm.fileExists(atPath: activeURL.appendingPathComponent("manifest.json").path)
+        return [
+            "dirId": reg["id"] as? String ?? "",
+            "name": reg["name"] as? String ?? activeURL.lastPathComponent,
+            "path": activeURL.path,
+            "defaultPath": defURL.path,
+            "isDefault": activeURL.path == defURL.path,
+            "hasManifest": hasManifest
+        ] as [String: Any]
+    }
+
+    private func dirBytesRecursive(_ dir: URL) -> Int {
+        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey], options: []) else {
+            return 0
+        }
+        var total = 0
+        for item in items {
+            let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
+            if vals?.isSymbolicLink == true { continue }
+            if vals?.isDirectory == true {
+                total += dirBytesRecursive(item)
+            } else {
+                total += vals?.fileSize ?? 0
+            }
+        }
+        return total
+    }
+
+    func getStorageStats() -> [String: Any] {
+        let info = getStorageInfo()
+        let root = activeStorageURL()
+        var totalBytes = 0
+        var jsonBytes = 0
+        var audioBytes = 0
+        var audioCount = 0
+        var mediaBytes = 0
+        var mediaCount = 0
+        var backupBytes = 0
+        var backupCount = 0
+        var otherBytes = 0
+        var shows: [String: [String: Int]] = [:]
+        var allPaths: [String] = []
+
+        let audioExts: Set<String> = ["mp3", "m4a", "wav", "ogg", "aac"]
+        let mediaExts: Set<String> = ["mp4", "webm", "mov", "jpg", "jpeg", "png", "webp"]
+
+        let backupsRoot = root.appendingPathComponent("backups", isDirectory: true)
+        if let backupItems = try? fm.contentsOfDirectory(at: backupsRoot, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) {
+            for item in backupItems {
+                if item.lastPathComponent.hasPrefix(".") { continue }
+                let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if vals?.isSymbolicLink == true { continue }
+                if vals?.isDirectory == true { backupCount += 1 }
+            }
+        }
+
+        func walk(_ dir: URL, relPrefix: String) {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey], options: []) else {
+                return
+            }
+            for item in items {
+                let name = item.lastPathComponent
+                if name.hasPrefix(".") { continue }
+                let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
+                if vals?.isSymbolicLink == true { continue }
+                let rel = relPrefix.isEmpty ? name : "\(relPrefix)/\(name)"
+                if vals?.isDirectory == true {
+                    walk(item, relPrefix: rel)
+                    continue
+                }
+                let size = vals?.fileSize ?? 0
+                totalBytes += size
+                if rel == "backups" || rel.hasPrefix("backups/") {
+                    backupBytes += size
+                    continue
+                }
+                if rel.hasPrefix("shows/") {
+                    allPaths.append(rel)
+                }
+                var showId: String?
+                if rel.hasPrefix("shows/") {
+                    let parts = rel.split(separator: "/")
+                    if parts.count >= 3 {
+                        let sid = String(parts[1])
+                        showId = sid
+                        var entry = shows[sid] ?? ["bytes": 0, "files": 0, "mediaBytes": 0]
+                        entry["bytes"] = (entry["bytes"] ?? 0) + size
+                        entry["files"] = (entry["files"] ?? 0) + 1
+                        shows[sid] = entry
+                    }
+                }
+                let ext = item.pathExtension.lowercased()
+                if ext == "json" {
+                    jsonBytes += size
+                } else if audioExts.contains(ext) {
+                    audioBytes += size
+                    audioCount += 1
+                    if let sid = showId {
+                        var entry = shows[sid] ?? ["bytes": 0, "files": 0, "mediaBytes": 0]
+                        entry["mediaBytes"] = (entry["mediaBytes"] ?? 0) + size
+                        shows[sid] = entry
+                    }
+                } else if mediaExts.contains(ext) {
+                    mediaBytes += size
+                    mediaCount += 1
+                    if let sid = showId {
+                        var entry = shows[sid] ?? ["bytes": 0, "files": 0, "mediaBytes": 0]
+                        entry["mediaBytes"] = (entry["mediaBytes"] ?? 0) + size
+                        shows[sid] = entry
+                    }
+                } else {
+                    otherBytes += size
+                }
+            }
+        }
+
+        walk(root, relPrefix: "")
+        return [
+            "path": info["path"] as? String ?? root.path,
+            "defaultPath": info["defaultPath"] as? String ?? defaultStorageURL().path,
+            "isDefault": info["isDefault"] as? Bool ?? true,
+            "totalBytes": totalBytes,
+            "jsonBytes": jsonBytes,
+            "audioBytes": audioBytes,
+            "audioCount": audioCount,
+            "mediaBytes": mediaBytes,
+            "mediaCount": mediaCount,
+            "backupBytes": backupBytes,
+            "backupCount": backupCount,
+            "otherBytes": otherBytes,
+            "shows": shows,
+            "allPaths": allPaths
+        ] as [String: Any]
+    }
+
+    func pruneBackups(keepCount: Int) -> [String: Any] {
+        let keep = max(0, keepCount)
+        let backupsRoot = activeStorageURL().appendingPathComponent("backups", isDirectory: true)
+        guard let items = try? fm.contentsOfDirectory(at: backupsRoot, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) else {
+            return ["removed": 0, "freedBytes": 0] as [String: Any]
+        }
+        let dirs = items.filter { item in
+            if item.lastPathComponent.hasPrefix(".") { return false }
+            let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            return vals?.isSymbolicLink != true && vals?.isDirectory == true
+        }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+        if dirs.count <= keep {
+            return ["removed": 0, "freedBytes": 0] as [String: Any]
+        }
+        let stale = Array(dirs.dropFirst(keep))
+        var freedBytes = 0
+        for dir in stale {
+            freedBytes += dirBytesRecursive(dir)
+            try? fm.removeItem(at: dir)
+        }
+        return ["removed": stale.count, "freedBytes": freedBytes] as [String: Any]
+    }
+
+    private func copyDirectoryContents(from srcDir: URL, to dstDir: URL) throws {
+        try fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+        let items = try fm.contentsOfDirectory(at: srcDir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])
+        for item in items {
+            let name = item.lastPathComponent
+            if name.hasPrefix(".") { continue }
+            let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if vals?.isSymbolicLink == true { continue }
+            let dst = dstDir.appendingPathComponent(name)
+            if vals?.isDirectory == true {
+                try copyDirectoryContents(from: item, to: dst)
+            } else {
+                if fm.fileExists(atPath: dst.path) {
+                    try fm.removeItem(at: dst)
+                }
+                try fm.copyItem(at: item, to: dst)
+            }
+        }
+    }
+
+    func setStorageLocation(_ newURL: URL, migrate: Bool = true) throws -> [String: Any] {
+        let current = activeStorageURL()
+        try fm.createDirectory(at: newURL, withIntermediateDirectories: true)
+        let next = newURL.resolvingSymlinksInPath().standardizedFileURL
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: next.path, isDirectory: &isDir), isDir.boolValue else {
+            throw NSError(domain: "StagebookDesktop", code: 8, userInfo: [NSLocalizedDescriptionKey: "Target storage location is not a directory"])
+        }
+        if next.path == current.path {
+            return getStorageInfo()
+        }
+        let curPrefix = current.path.hasSuffix("/") ? current.path : current.path + "/"
+        let nextPrefix = next.path.hasSuffix("/") ? next.path : next.path + "/"
+        if next.path.hasPrefix(curPrefix) || current.path.hasPrefix(nextPrefix) {
+            throw NSError(domain: "StagebookDesktop", code: 9, userInfo: [NSLocalizedDescriptionKey: "Cannot choose a nested storage folder inside or containing the current storage folder"])
+        }
+        let nextManifest = next.appendingPathComponent("manifest.json").path
+        let curManifest = current.appendingPathComponent("manifest.json").path
+        if migrate && !fm.fileExists(atPath: nextManifest) && fm.fileExists(atPath: curManifest) {
+            try copyDirectoryContents(from: current, to: next)
+        }
+        if defaultStorageOverride != nil {
+            overrideCustomStoragePath = next.path
+        } else {
+            UserDefaults.standard.set(next.path, forKey: customStorageKey)
+        }
+        return getStorageInfo()
+    }
+
+    func resetStorageLocation() -> [String: Any] {
+        if defaultStorageOverride != nil {
+            overrideCustomStoragePath = nil
+        } else {
+            UserDefaults.standard.removeObject(forKey: customStorageKey)
+        }
+        return getStorageInfo()
+    }
 }
 
 // MARK: - Custom Offline Scheme Handler (stagebook://app/Stagebook.html)
@@ -206,7 +477,9 @@ final class StagebookSchemeHandler: NSObject, WKURLSchemeHandler {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply, WKDownloadDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
-    private let registry = DesktopFileRegistry()
+    private let smokeTestMode = CommandLine.arguments.contains("--smoke-test")
+    private let smokeStorageDir: URL?
+    private let registry: DesktopFileRegistry
     private var recentMenu: NSMenu!
     private var revealMenuItem: NSMenuItem?
 
@@ -218,7 +491,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     private var pendingQuitAfterClose = false
     private var activeDownloads: [WKDownload: URL] = [:]
 
-    private let smokeTestMode = CommandLine.arguments.contains("--smoke-test")
+    override init() {
+        if CommandLine.arguments.contains("--smoke-test") {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stagebook-macos-storage-smoke-\(UUID().uuidString)", isDirectory: true)
+            self.smokeStorageDir = dir
+            self.registry = DesktopFileRegistry(defaultStorageOverride: dir)
+        } else {
+            self.smokeStorageDir = nil
+            self.registry = DesktopFileRegistry()
+        }
+        super.init()
+    }
     private var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "10.1.2"
     }
@@ -348,6 +631,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             readFile: (dirId, relPath) => invoke('readFile', { dirId, relPath }),
             writeFile: (dirId, relPath, base64) => invoke('writeFile', { dirId, relPath, base64 }),
             mkdir: (dirId, relPath) => invoke('mkdir', { dirId, relPath }),
+            deletePath: (dirId, relPath) => invoke('deletePath', { dirId, relPath }),
+            getStorageInfo: () => invoke('getStorageInfo'),
+            getStorageStats: () => invoke('getStorageStats'),
+            pruneBackups: (keepCount) => invoke('pruneBackups', { keepCount }),
+            changeStorageLocation: () => invoke('changeStorageLocation'),
+            resetStorageLocation: () => invoke('resetStorageLocation'),
+            revealStorage: () => invoke('revealStorage'),
             saveDownload: (filename, base64, mimeType) => invoke('saveDownload', { filename, base64, mimeType: mimeType || 'application/octet-stream' }),
             revealDirectory: (dirId) => invoke('revealDirectory', { dirId }),
             recordRecent: (dirId, label) => invoke('recordRecent', { dirId, label: label || '' }),
@@ -388,6 +678,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         let fileItem = NSMenuItem()
         mainMenu.addItem(fileItem)
         let fileMenu = NSMenu(title: "File")
+        let storageMgr = makeCommandItem("Storage Manager…", command: "storage-manager", key: "l")
+        storageMgr.keyEquivalentModifierMask = [.command, .option]
+        fileMenu.addItem(storageMgr)
+        fileMenu.addItem(makeCommandItem("Open App Storage", command: "open-app-storage", key: ""))
+        fileMenu.addItem(makeCommandItem("Reveal App Storage in Finder", command: "reveal-storage", key: ""))
+        fileMenu.addItem(.separator())
         fileMenu.addItem(makeCommandItem("Open Production Folder…", command: "open-folder", key: "o"))
         let openZip = makeCommandItem("Open Production ZIP…", command: "open-zip", key: "o")
         openZip.keyEquivalentModifierMask = [.command, .shift]
@@ -696,6 +992,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
                 replyHandler(nil, error.localizedDescription)
             }
 
+        case "deletePath":
+            guard let dirId = payload["dirId"] as? String,
+                  let relPath = payload["relPath"] as? String else {
+                replyHandler(nil, "Missing deletePath parameters")
+                return
+            }
+            do {
+                replyHandler(try registry.deletePath(dirId: dirId, relPath: relPath), nil)
+            } catch {
+                replyHandler(nil, error.localizedDescription)
+            }
+
+        case "getStorageInfo":
+            replyHandler(registry.getStorageInfo(), nil)
+
+        case "getStorageStats":
+            replyHandler(registry.getStorageStats(), nil)
+
+        case "pruneBackups":
+            let keepCount = (payload["keepCount"] as? NSNumber)?.intValue ?? 3
+            replyHandler(registry.pruneBackups(keepCount: keepCount), nil)
+
+        case "changeStorageLocation":
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.prompt = "Select"
+            panel.beginSheetModal(for: window) { [weak self] result in
+                guard let self = self else { return }
+                if result == .OK, let url = panel.url {
+                    do {
+                        replyHandler(try self.registry.setStorageLocation(url, migrate: true), nil)
+                    } catch {
+                        replyHandler(nil, error.localizedDescription)
+                    }
+                } else {
+                    replyHandler(["cancelled": true], nil)
+                }
+            }
+
+        case "resetStorageLocation":
+            replyHandler(registry.resetStorageLocation(), nil)
+
+        case "revealStorage":
+            NSWorkspace.shared.open(registry.activeStorageURL())
+            replyHandler(true, nil)
+
         case "saveDownload":
             guard let filename = payload["filename"] as? String,
                   let base64 = payload["base64"] as? String,
@@ -873,15 +1218,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         let dirId = dirInfo["id"] as! String
 
         let script = """
+        try {
         const d = window.StagebookDesktop;
         const b = window.StagebookDesktopBridge;
+        const sm = window.StagebookStorage;
         if (!d || d.platform !== 'macos-native') throw new Error('Missing macos-native bridge');
+        if (!sm || !sm.isDesktopManaged()) throw new Error('Missing desktop managed storage');
         if (typeof window.showDirectoryPicker !== 'function') throw new Error('showDirectoryPicker not installed');
         const actors = document.querySelectorAll('#stage g[data-entity]').length;
         if (actors < 1) throw new Error('Stage did not render actors');
         localStorage.setItem('stagebook-smoke-check', 'ok');
         if (localStorage.getItem('stagebook-smoke-check') !== 'ok') throw new Error('localStorage unavailable');
         localStorage.removeItem('stagebook-smoke-check');
+        // Wait for boot() auto-init saveFolder() to finish writing manifest.json
+        let storageInfo = await d.getStorageInfo();
+        for (let t = 0; t < 80 && (!sm.isConnectedToManagedStorage() || !storageInfo?.hasManifest); t++) {
+          await new Promise(r => setTimeout(r, 50));
+          const latest = await d.getStorageInfo();
+          if (latest?.hasManifest && sm.isConnectedToManagedStorage()) {
+            Object.assign(storageInfo, latest);
+            break;
+          }
+        }
+        if (!sm.isConnectedToManagedStorage()) throw new Error('boot() did not auto-connect managed app storage');
+        if (!storageInfo?.hasManifest) throw new Error('Managed app storage missing manifest.json');
+        // Write 5 synthetic backups & an orphan media file, then verify stats + prune + deletePath
+        for (let i = 1; i <= 5; i++) {
+          await d.writeFile(storageInfo.dirId, 'backups/2026-01-0' + i + 'T00-00-00Z/manifest.json', btoa('{"bak":' + i + '}'));
+        }
+        await d.writeFile(storageInfo.dirId, 'shows/orphan-show/songs/s1/assets/unused.mp3', btoa('fake-mp3'));
+        const statsBefore = await d.getStorageStats();
+        if (statsBefore.backupCount < 5) throw new Error('Expected >=5 backups, got ' + statsBefore.backupCount);
+        const orphans = sm.computeOrphans(statsBefore);
+        if (!orphans.includes('shows/orphan-show/songs/s1/assets/unused.mp3')) throw new Error('Orphan not detected');
+        const pruned = await d.pruneBackups(3);
+        if (pruned.removed < 2) throw new Error('Expected >=2 backups pruned');
+        await d.deletePath(storageInfo.dirId, orphans[0]);
+        const statsAfter = await d.getStorageStats();
+        if (sm.computeOrphans(statsAfter).length !== 0) throw new Error('Orphan still present after deletePath');
+        // Test standard DesktopDirectoryHandle + path-traversal guard + saveFolder/openDirectory round-trip
         const handle = new b.DesktopDirectoryHandle(d, dirId, '', 'smoke');
         const sub = await handle.getDirectoryHandle('nested', { create: true });
         const fh = await sub.getFileHandle('hello.txt', { create: true });
@@ -893,28 +1268,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         let traversalBlocked = false;
         try { await d.readFile(dirId, '../escape.txt'); } catch (e) { traversalBlocked = true; }
         if (!traversalBlocked) throw new Error('Path traversal was not blocked');
-        // Test full Stagebook saveFolder + openDirectory round-trip through WKWebView bridge
         const projDir = await handle.getDirectoryHandle('demo-project', { create: true });
         rootDir = projDir;
         appRootDir = null;
+        diskSnapshots = new Map();
         await saveFolder();
         const manifestStat = await d.statPath(dirId, 'demo-project/manifest.json');
         if (!manifestStat?.exists) throw new Error('saveFolder did not write manifest.json');
         await openDirectory(projDir);
         const dirtyAfterOpen = b.isDirty();
-        return { ok: true, platform: d.platform, version: d.version, actors, readBack, traversalBlocked, manifestSaved: manifestStat.exists, dirtyAfterOpen, origin: location.origin };
+        return {
+          ok: true,
+          platform: d.platform,
+          version: d.version,
+          actors,
+          managedStorageReady: storageInfo.hasManifest,
+          backupsPruned: pruned.removed,
+          orphansCleaned: orphans.length,
+          readBack,
+          traversalBlocked,
+          manifestSaved: manifestStat.exists,
+          dirtyAfterOpen,
+          origin: location.origin
+        };
+        } catch (err) {
+          return { ok: false, error: String(err && err.message || err), stack: String(err && err.stack || '') };
+        }
         """
-        webView.callAsyncJavaScript(script, arguments: ["dirId": dirId], in: nil, in: .page) { result in
+        webView.callAsyncJavaScript(script, arguments: ["dirId": dirId], in: nil, in: .page) { [weak self] result in
             try? FileManager.default.removeItem(at: tmpDir)
+            if let storageDir = self?.smokeStorageDir {
+                try? FileManager.default.removeItem(at: storageDir)
+            }
             switch result {
             case .success(let value):
-                let obj: Any = value ?? [String: Any]()
+                let obj: Any = value
                 if JSONSerialization.isValidJSONObject(obj),
                    let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]),
                    let text = String(data: data, encoding: .utf8) {
                     print(text)
                 }
-                exit(0)
+                if let dict = value as? [String: Any], (dict["ok"] as? Bool) == true {
+                    exit(0)
+                }
+                fputs("SMOKE TEST RETURNED FAILURE\n", stderr)
+                exit(1)
             case .failure(let error):
                 fputs("SMOKE TEST FAILED: \(error.localizedDescription)\n", stderr)
                 exit(1)

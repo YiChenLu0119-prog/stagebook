@@ -89,7 +89,7 @@
  let lastStateSignature='';
  function syncDesktopState(){
   const host=desktopHost();if(!host?.setDirtyState)return;
-  const activeDir=appRootDir||rootDir;
+  const activeDir=(typeof appRootDir!=='undefined'?appRootDir:null)||rootDir;
   const state={
    dirty:Boolean(dirty),
    showTitle:show()?.title||'',
@@ -162,8 +162,21 @@
     if(!activeDir?.desktopDirId||!host?.revealDirectory){toast(tr('尚未连接演出文件夹。'));return;}
     await host.revealDirectory(activeDir.desktopDirId);break;
    }
+   case 'storage-manager':
+    if(typeof StagebookStorage!=='undefined')await StagebookStorage.storageManagerDialog();
+    break;
+   case 'open-app-storage':
+    if(typeof StagebookStorage!=='undefined'){
+     if(dirty&&!await confirmAction(tr('当前有未保存修改，切回应用储存会替换当前工作区。继续？')))return;
+     await StagebookStorage.openManagedDesktopStorage();
+    }
+    break;
+   case 'reveal-storage':
+    if(host?.revealStorage)await host.revealStorage();
+    break;
    case 'save-before-close':{
     if(rootDir){await saveFolder();}
+    else if(typeof StagebookStorage!=='undefined'&&StagebookStorage.isDesktopManaged()){await StagebookStorage.saveToManagedStorage();}
     else{await exportPackage(lib.shows);}
     return {saved:!dirty};
    }
@@ -186,7 +199,8 @@
    document.documentElement?.setAttribute('data-desktop',host.platform||'desktop');
   }
   if(typeof host.onCommand==='function')host.onCommand(cmd=>{void handleDesktopCommand(cmd);});
-  syncDesktopState();
+  if(typeof queueMicrotask==='function')queueMicrotask(()=>{try{syncDesktopState();}catch{}});
+  else setTimeout(()=>{try{syncDesktopState();}catch{}},0);
   return true;
  }
  globalThis.StagebookDesktopBridge={

@@ -94,7 +94,9 @@ async function writeDisk(dir,path,value){if(!C.safePath(path))throw Error(tr('�
 // Choose a file destination only when no writable folder is connected.
 async function saveWork(){
  if(rootDir){await saveFolder();return;}
- modal(tr('保存走台'),ui`<p>下载整个演出库，包含示例和已新建的演出。只发当前演出，请用「发给演员」。导入时会回到本次保存的演出和曲目。</p><div class="stack"><button id="downloadWork" class="gold">下载演出包</button><button id="connectSaveFolder" ${!window.showDirectoryPicker?'disabled':''}>保存到文件夹…</button></div><p class="footer-note">浏览器草稿用于意外恢复；正式保留和发给别人，请保存演出包。</p>`);
+ if(typeof StagebookStorage!=='undefined'&&StagebookStorage.isBrowserStorageActive()){await StagebookStorage.saveToManagedStorage();return;}
+ modal(tr('保存走台'),ui`<p>保存到应用内置储存库，或下载整个演出库 ZIP。只发当前演出，请用「发给演员」。</p><div class="stack"><button id="saveAppStorage" class="gold">保存到应用储存</button><button id="downloadWork">下载演出包</button><button id="connectSaveFolder" ${!window.showDirectoryPicker?'disabled':''}>保存到文件夹…</button></div><p class="footer-note">应用储存会在下次打开时自动恢复；正式归档和发给团队，可随时导出 ZIP 演出包。</p>`);
+ $('#saveAppStorage').onclick=async()=>{closeModal();try{await StagebookStorage.saveToManagedStorage();}catch(e){toast(e.message);}};
  $('#downloadWork').onclick=()=>exportPackage(lib.shows);
  $('#connectSaveFolder').onclick=async()=>{closeModal();try{await saveFolder();}catch(e){toast(e.message);}};
 }
@@ -224,6 +226,7 @@ function recoverySummary(library,sid,qid,label){
 async function boot(){
  const embedded=$('#embedded-library');if(embedded)try{lib=C.checkStructure(JSON.parse(embedded.textContent));showId=lib.shows[0].id;songId=lib.shows[0].songs[0].id;restorePackageFocus(lib);}catch(e){toast(tr('嵌入数据无效，已打开示例：')+e.message);}
  prepareHumanScene();beginSongVisit();renderAll();if(embedded)$('#saveState').textContent=tr('已打开');
+ if(typeof StagebookStorage!=='undefined')await StagebookStorage.initManagedStorageOnBoot();
  try{const saved=await dbRead('draft');if(saved?.dirty){restoring=true;modal(tr('发现未保存的恢复草稿'),ui`<div class="recovery-comparison">${recoverySummary(lib,showId,songId,tr('当前文件'))}${recoverySummary(saved.library,saved.showId,saved.songId,tr('未保存草稿'))}</div><p class="footer-note">草稿时间：${esc(new Date(saved.when).toLocaleString(StageI18n.language))}。恢复草稿不会覆盖磁盘文件。</p><div class="dialogactions"><button id="discardDraft">使用当前文件</button><button id="restoreDraft" class="gold">恢复草稿</button></div>`);$('#discardDraft').onclick=()=>{restoring=false;closeModal();saveDraft();};$('#restoreDraft').onclick=async()=>{try{lib=restoreVocalNotation(C.checkStructure(saved.library),lib);showId=saved.showId;songId=saved.songId;repairSelection();beginSongVisit();for(const ref of libraryMediaReferences(lib.shows)){const blob=await dbRead('audio:'+ref.key);if(blob)pendingAssets.set(ref.key,blob);}restoring=false;changed();closeModal();renderAll();await loadAudio();renderAll();toast(tr('草稿已恢复，请保存到新文件夹或导出演出包。'));}catch(e){toast(e.message);}};}}
  catch(e){/* Draft recovery is optional; all explicit file operations remain available. */}
  await loadAudio();updateTransport();

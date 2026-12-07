@@ -6,7 +6,7 @@ Cross-platform desktop wrapper following [docs/desktop-app-plan.md](../../docs/d
 
 - **`main.cjs`**: Serves `Stagebook.html` over an isolated offline `stagebook://app/` protocol (persistent `localStorage` & `IndexedDB`, zero network runtime), blocks remote navigation, opens external links in the OS browser, manages native menus, recent productions, window state, and unsaved-changes close prompts.
 - **`preload.cjs`**: Exposes only the narrow `window.StagebookDesktop` IPC bridge via `contextBridge`.
-- **`fs-service.cjs`**: Isolated filesystem registry with canonical root checks, symlink & path-traversal protection, atomic writes, and recent-projects persistence (unit-tested in `tests/desktop.test.cjs` under plain Node.js).
+- **`fs-service.cjs`**: Isolated filesystem registry with canonical root checks, symlink & path-traversal protection, atomic writes, recent-projects persistence, and **Managed App Storage** (`<userData>/Library/` by default, with customizable storage location + migration, recursive storage statistics, backup pruning, and orphan deletion; unit-tested in `tests/desktop.test.cjs` under plain Node.js).
 - **`forge.config.cjs`**: Electron Forge packaging configuration for macOS (`.dmg` / `.zip`) and Windows (Squirrel installer / `.zip`).
 
 ## Development & Packaging

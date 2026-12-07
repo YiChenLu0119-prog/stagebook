@@ -136,6 +136,10 @@ function buildApplicationMenu() {
     {
       label: 'File',
       submenu: [
+        { label: 'Storage Manager…', accelerator: 'CmdOrCtrl+Alt+L', click: () => sendCommand({ type: 'storage-manager' }) },
+        { label: 'Open App Storage', click: () => sendCommand({ type: 'open-app-storage' }) },
+        { label: isMac ? 'Reveal App Storage in Finder' : 'Reveal App Storage in Explorer', click: () => sendCommand({ type: 'reveal-storage' }) },
+        { type: 'separator' },
         { label: 'Open Production Folder…', accelerator: 'CmdOrCtrl+O', click: () => sendCommand({ type: 'open-folder' }) },
         { label: 'Open Production ZIP…', accelerator: 'CmdOrCtrl+Shift+O', click: () => sendCommand({ type: 'open-zip' }) },
         { label: 'Open Recent', submenu: recentSubmenu },
@@ -244,6 +248,24 @@ function registerIPC() {
   ipcMain.handle('stagebook:readFile', (_event, dirId, relPath) => fsService.readFile(dirId, relPath));
   ipcMain.handle('stagebook:writeFile', (_event, dirId, relPath, base64) => fsService.writeFile(dirId, relPath, base64));
   ipcMain.handle('stagebook:mkdir', (_event, dirId, relPath) => fsService.mkdir(dirId, relPath));
+  ipcMain.handle('stagebook:deletePath', (_event, dirId, relPath) => fsService.deletePath(dirId, relPath));
+  ipcMain.handle('stagebook:getStorageInfo', () => fsService.getStorageInfo());
+  ipcMain.handle('stagebook:getStorageStats', () => fsService.getStorageStats());
+  ipcMain.handle('stagebook:pruneBackups', (_event, keepCount) => fsService.pruneBackups(keepCount));
+  ipcMain.handle('stagebook:changeStorageLocation', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose Stagebook App Storage Folder',
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (result.canceled || !result.filePaths.length) return { cancelled: true };
+    return fsService.setStorageLocation(result.filePaths[0], { migrate: true });
+  });
+  ipcMain.handle('stagebook:resetStorageLocation', () => fsService.resetStorageLocation());
+  ipcMain.handle('stagebook:revealStorage', () => {
+    const info = fsService.getStorageInfo();
+    if (info?.path) shell.openPath(info.path);
+    return true;
+  });
 
   ipcMain.handle('stagebook:saveDownload', async (_event, filename, base64) => {
     const result = await dialog.showSaveDialog(mainWindow, {

@@ -134,7 +134,7 @@ function renderAll(){
  $('#toolInitial').classList.toggle('selected',tool==='initial');$('#toolSelect').classList.toggle('selected',tool==='select');
  $('#stageHint').textContent=inspect.type==='move'&&!rehearsal?tr('点选经过点后按 Delete 删除 · 右键添加节点'):rehearsal?tr('选择你的角色，跟着音乐排练'):tool==='initial'?tr('拖动演员，摆好开场位置'):stagePhase==='start'?tr('正在查看起点 · 切到「落点」继续编排'):selected.length?tr('拖演员改位置 · 拖路线圆点改弯度'):tr('拖动演员摆位 · Shift 多选');
  issuesCache=C.issues(show(),song());$('#issuesButton').textContent=issuesCache.length?ui`${issuesCache.length} 处待检查`:tr('检查走台');$('#issuesButton').classList.toggle('warning',issuesCache.some(i=>i.level==='error'));
- renderLeft();renderStage();renderInspector();renderBottom();updateTransport();renderEditorBar();renderLyricsDock();renderHandoff();renderSinging();renderSongVideo();renderReminder();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();
+ renderLeft();renderStage();renderInspector();renderBottom();updateTransport();renderEditorBar();renderLyricsDock();renderHandoff();renderSinging();renderSongVideo();renderReminder();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();if(typeof StagebookStorage!=='undefined')StagebookStorage.updateStorageBadge();
 }
 function renderLeft(){
  const leftContent=$('#leftContent'),leftScroll=leftContent.scrollTop;
@@ -536,6 +536,7 @@ async function action(a){
  const q=song(),s=show(),t=target();
  switch(a){
  case 'library':libraryDialog();break;
+ case 'storage-manager':if(typeof StagebookStorage!=='undefined')await StagebookStorage.storageManagerDialog();break;
  case 'open':openDialog();break;
  case 'save':await saveWork();break;
  case 'save-folder':await saveFolder();break;

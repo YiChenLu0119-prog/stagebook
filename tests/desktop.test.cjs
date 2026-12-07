@@ -55,6 +55,42 @@ const demo = JSON.parse(fs.readFileSync(path.join(root, 'demo.json'), 'utf8'));
     svc.clearRecent();
     assert.equal(svc.recentProjects().length, 0);
 
+    // Managed App Storage in fs-service.cjs
+    const storageInfo0 = svc.getStorageInfo();
+    assert.equal(storageInfo0.isDefault, true);
+    assert.equal(storageInfo0.hasManifest, false);
+    assert.throws(() => svc.deletePath(storageInfo0.dirId, ''), /Cannot delete root directory/);
+    svc.writeFile(storageInfo0.dirId, 'manifest.json', Buffer.from('{"format":"stagebook-library","version":1,"shows":[]}').toString('base64'));
+    svc.writeFile(storageInfo0.dirId, 'shows/demo/songs/s1/assets/track.mp3', Buffer.from('mp3-bytes').toString('base64'));
+    svc.writeFile(storageInfo0.dirId, 'shows/demo/songs/s1/media/clip.webm', Buffer.from('webm-bytes').toString('base64'));
+    for (let i = 1; i <= 5; i++) {
+      svc.writeFile(storageInfo0.dirId, `backups/2026-01-0${i}T00-00-00Z/manifest.json`, Buffer.from(`{"b":${i}}`).toString('base64'));
+    }
+    const stStats = svc.getStorageStats();
+    assert.equal(stStats.audioCount, 1);
+    assert.equal(stStats.mediaCount, 1);
+    assert.equal(stStats.backupCount, 5);
+    assert(stStats.totalBytes > 0);
+    assert(stStats.allPaths.includes('shows/demo/songs/s1/assets/track.mp3'));
+    const pruneRes = svc.pruneBackups(3);
+    assert.equal(pruneRes.removed, 2);
+    assert.equal(svc.getStorageStats().backupCount, 3);
+    assert.equal(svc.deletePath(storageInfo0.dirId, 'shows/demo/songs/s1/media/clip.webm'), true);
+    assert.equal(svc.getStorageStats().mediaCount, 0);
+    // Reject nested storage folder
+    assert.throws(() => svc.setStorageLocation(path.join(storageInfo0.path, 'nested')), /nested storage folder/);
+    // Migrate to custom folder and reset back
+    const customStorageDir = path.join(tmpRoot, 'custom-icloud-library');
+    const migrated = svc.setStorageLocation(customStorageDir, { migrate: true });
+    assert.equal(migrated.isDefault, false);
+    assert.equal(migrated.hasManifest, true, 'Migration copies existing manifest.json into custom location');
+    assert(fs.existsSync(path.join(customStorageDir, 'shows/demo/songs/s1/assets/track.mp3')), 'Migration copies media assets');
+    const resetInfo = svc.resetStorageLocation();
+    assert.equal(resetInfo.isDefault, true);
+    assert.equal(resetInfo.path, storageInfo0.path);
+    // Clean default storage before integration tests
+    fs.rmSync(storageInfo0.path, { recursive: true, force: true });
+
     // 2. End-to-end integration: src/io.js + src/desktop-bridge.js + fs-service.cjs
     const saveDir = path.join(tmpRoot, 'saved-production');
     fs.mkdirSync(saveDir, { recursive: true });
@@ -75,6 +111,13 @@ const demo = JSON.parse(fs.readFileSync(path.join(root, 'demo.json'), 'utf8'));
       readFile: async (id, rel) => svc.readFile(id, rel),
       writeFile: async (id, rel, b64) => svc.writeFile(id, rel, b64),
       mkdir: async (id, rel) => svc.mkdir(id, rel),
+      deletePath: async (id, rel) => svc.deletePath(id, rel),
+      getStorageInfo: async () => svc.getStorageInfo(),
+      getStorageStats: async () => svc.getStorageStats(),
+      pruneBackups: async (keep) => svc.pruneBackups(keep),
+      changeStorageLocation: async () => ({ cancelled: true }),
+      resetStorageLocation: async () => svc.resetStorageLocation(),
+      revealStorage: async () => { revealed.push(svc.getStorageInfo().path); },
       saveDownload: async (filename, base64, mimeType) => {
         downloads.push({ filename, size: Buffer.from(base64, 'base64').byteLength, mimeType });
         return { saved: true, path: path.join(tmpRoot, filename) };
@@ -87,9 +130,10 @@ const demo = JSON.parse(fs.readFileSync(path.join(root, 'demo.json'), 'utf8'));
 
     const nodes = new Map();
     const $ = id => {
-      if (!nodes.has(id)) nodes.set(id, { id, innerHTML: '', textContent: '', value: '', title: '', disabled: false, classList: { toggle() {}, add() {}, remove() {} } });
+      if (!nodes.has(id)) nodes.set(id, { id, innerHTML: '', textContent: '', value: '', title: '', disabled: false, querySelector: () => null, classList: { toggle() {}, add() {}, remove() {} } });
       return nodes.get(id);
     };
+    const $$ = () => [];
     const alerts = [];
     const windowObj = {
       addEventListener() {},
@@ -113,7 +157,11 @@ const demo = JSON.parse(fs.readFileSync(path.join(root, 'demo.json'), 'utf8'));
       pendingAssets: new Map(),
       appHTML: '<!doctype html><html><head><title>Stagebook</title></head><body>app</body></html>',
       PAYLOAD: { guide: 'AI guide', entry: 'Entry', schema: { type: 'object' }, validator: '# validator', readme: 'readme' },
-      $, window: windowObj,
+      $, $$, window: windowObj,
+      selected: [],
+      mutate: (fn) => { fn(); ctx.editVersion++; ctx.dirty = true; },
+      saveDraft: () => {},
+      esc: s => String(s),
       document: { documentElement: { setAttribute() {} }, createElement: () => ({ click() {}, remove() {} }), body: { append() {} } },
       StagebookDesktop: host,
       toast: s => alerts.push(s),
@@ -138,10 +186,11 @@ const demo = JSON.parse(fs.readFileSync(path.join(root, 'demo.json'), 'utf8'));
     });
     ctx.window = windowObj;
     ctx.globalThis = ctx;
-    // Load io.js (without auto-running boot()) + desktop-bridge.js
+    // Load io.js (without auto-running boot()) + desktop-bridge.js + storage-manager.js
     const ioSrc = fs.readFileSync(path.join(root, 'src/io.js'), 'utf8').replace(/boot\(\)\.catch[\s\S]*$/, '');
     vm.runInContext(ioSrc, ctx);
     vm.runInContext(fs.readFileSync(path.join(root, 'src/desktop-bridge.js'), 'utf8'), ctx);
+    vm.runInContext(fs.readFileSync(path.join(root, 'src/storage-manager.js'), 'utf8'), ctx);
     assert.equal(typeof windowObj.showDirectoryPicker, 'function', 'Desktop bridge installs window.showDirectoryPicker');
     ctx.showDirectoryPicker = windowObj.showDirectoryPicker;
 
@@ -188,6 +237,36 @@ const demo = JSON.parse(fs.readFileSync(path.join(root, 'demo.json'), 'utf8'));
     assert.equal(ctx.lib.shows[0].songs[0].audio?.file, 'assets/opening.mp3', 'Re-opened production retains audio metadata');
     const reopenedAudio = await ctx.resourceFile(mp3Key);
     assert(Buffer.from(await reopenedAudio.arrayBuffer()).equals(mp3Bytes), 'Re-opened MP3 bytes match exactly');
+
+    // 2b. Unified StagebookStorage (managed storage boot, orphan detection, ZIP merge import with ID collision)
+    ctx.lib = C.clone(demo);
+    ctx.rootDir = null;
+    ctx.appRootDir = null;
+    ctx.dirty = false;
+    assert.equal(await ctx.StagebookStorage.initManagedStorageOnBoot(), true, 'Desktop managed storage initializes on boot');
+    assert.equal(ctx.StagebookStorage.isConnectedToManagedStorage(), true);
+    const managedInfo = svc.getStorageInfo();
+    assert.equal(managedInfo.hasManifest, true, 'Managed storage wrote manifest.json');
+    // Plant an orphan asset & verify computeOrphans flags only the orphan (not active media)
+    svc.writeFile(managedInfo.dirId, 'shows/deleted-show/songs/s9/assets/ghost.mp3', Buffer.from('ghost').toString('base64'));
+    const orphans = [...ctx.StagebookStorage.computeOrphans(svc.getStorageStats())];
+    assert.deepEqual(orphans, ['shows/deleted-show/songs/s9/assets/ghost.mp3']);
+    // Export a ZIP package of current show with MP3 and merge it back into managed storage (triggers show-ID collision remap)
+    ctx.lib.shows[0].songs[0].audio = { file: 'assets/merged.mp3', originalName: 'merged.mp3' };
+    const mergedKey = `shows/${ctx.lib.shows[0].id}/songs/${ctx.lib.shows[0].songs[0].id}/assets/merged.mp3`;
+    ctx.pendingAssets.set(mergedKey, new File([mp3Bytes], 'merged.mp3', { type: 'audio/mpeg' }));
+    await ctx.StagebookStorage.saveToManagedStorage();
+    const exportedMap = ctx.neatPackageFiles(ctx.textFiles(ctx.lib.shows));
+    exportedMap.set('演出资料/' + mergedKey, new File([mp3Bytes], 'merged.mp3', { type: 'audio/mpeg' }));
+    const zipBlob = await ctx.makeZip(exportedMap);
+    const beforeShowCount = ctx.lib.shows.length;
+    await ctx.StagebookStorage.mergeZipIntoManagedStorage(zipBlob);
+    assert.equal(ctx.lib.shows.length, beforeShowCount + 1, 'ZIP merge appends colliding show under a fresh ID');
+    const mergedShow = ctx.lib.shows.at(-1);
+    assert.notEqual(mergedShow.id, ctx.lib.shows[0].id);
+    const remappedMp3Path = path.join(managedInfo.path, `shows/${mergedShow.id}/songs/${mergedShow.songs[0].id}/assets/merged.mp3`);
+    assert(fs.existsSync(remappedMp3Path), 'Merged show MP3 was remapped and saved to managed storage');
+    assert(fs.readFileSync(remappedMp3Path).equals(mp3Bytes));
 
     // 3. Verify Electron host syntax & security configuration
     for (const file of ['desktop/electron/fs-service.cjs', 'desktop/electron/preload.cjs', 'desktop/electron/main.cjs', 'desktop/electron/forge.config.cjs']) {

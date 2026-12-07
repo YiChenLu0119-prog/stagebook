@@ -19,9 +19,16 @@ contextBridge.exposeInMainWorld('StagebookDesktop', Object.freeze({
   readFile: (dirId, relPath) => ipcRenderer.invoke('stagebook:readFile', dirId, relPath),
   writeFile: (dirId, relPath, base64) => ipcRenderer.invoke('stagebook:writeFile', dirId, relPath, base64),
   mkdir: (dirId, relPath) => ipcRenderer.invoke('stagebook:mkdir', dirId, relPath),
+  deletePath: (dirId, relPath) => ipcRenderer.invoke('stagebook:deletePath', dirId, relPath),
   saveDownload: (filename, base64, mimeType) => ipcRenderer.invoke('stagebook:saveDownload', filename, base64, mimeType || 'application/octet-stream'),
   revealDirectory: (dirId) => ipcRenderer.invoke('stagebook:revealDirectory', dirId),
   recordRecent: (dirId, label) => ipcRenderer.invoke('stagebook:recordRecent', dirId, label || ''),
+  getStorageInfo: () => ipcRenderer.invoke('stagebook:getStorageInfo'),
+  getStorageStats: () => ipcRenderer.invoke('stagebook:getStorageStats'),
+  pruneBackups: (keepCount) => ipcRenderer.invoke('stagebook:pruneBackups', keepCount),
+  changeStorageLocation: () => ipcRenderer.invoke('stagebook:changeStorageLocation'),
+  resetStorageLocation: () => ipcRenderer.invoke('stagebook:resetStorageLocation'),
+  revealStorage: () => ipcRenderer.invoke('stagebook:revealStorage'),
   setDirtyState: (state) => { ipcRenderer.send('stagebook:setDirtyState', state || {}); },
   onCommand: (fn) => { if (typeof fn === 'function') commandListeners.add(fn); }
 }));
