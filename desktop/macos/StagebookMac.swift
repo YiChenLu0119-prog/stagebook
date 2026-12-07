@@ -1421,6 +1421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     private var allowingClose = false
     private var pendingQuitAfterClose = false
     private var activeDownloads: [WKDownload: URL] = [:]
+    private var magnifyMonitor: Any?
 
     override init() {
         if CommandLine.arguments.contains("--smoke-test") {
@@ -1453,6 +1454,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let monitor = magnifyMonitor {
+            NSEvent.removeMonitor(monitor)
+            magnifyMonitor = nil
+        }
         lanServer.stopRoomSync()
     }
 
@@ -1540,6 +1545,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         webView.setValue(false, forKey: "drawsBackground")
 
         window.contentView?.addSubview(webView)
+        installTrackpadPinchMonitor()
+    }
+
+    private func installTrackpadPinchMonitor() {
+        if let existing = magnifyMonitor {
+            NSEvent.removeMonitor(existing)
+            magnifyMonitor = nil
+        }
+        magnifyMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
+            guard let self = self,
+                  let win = self.window,
+                  event.window === win,
+                  let wv = self.webView else {
+                return event
+            }
+            let pt = wv.convert(event.locationInWindow, from: nil)
+            guard wv.bounds.contains(pt) else { return event }
+            let cssX = Double(pt.x)
+            let cssY = Double(wv.isFlipped ? pt.y : (wv.bounds.height - pt.y))
+            let phase: String
+            if event.phase.contains(.began) {
+                phase = "began"
+            } else if event.phase.contains(.ended) {
+                phase = "ended"
+            } else if event.phase.contains(.cancelled) {
+                phase = "cancelled"
+            } else {
+                phase = "changed"
+            }
+            let mag = Double(event.magnification)
+            let js = "window.__stagebookTrackpadPinch && window.__stagebookTrackpadPinch('\(phase)', \(mag), \(cssX), \(cssY));"
+            wv.evaluateJavaScript(js, completionHandler: nil)
+            return nil
+        }
     }
 
     private func makeBridgeBootstrapScript() -> String {

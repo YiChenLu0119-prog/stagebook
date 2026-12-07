@@ -1663,5 +1663,22 @@
   "小涟漪表示原地跳舞状态，大涟漪标出这段舞里要卡准的音乐点。也可以在时间轴上直接拖动条里的金色菱形点微调。": "Las ondas suaves muestran el baile y las grandes los golpes clave. También puedes arrastrar los diamantes dorados en la barra.",
   "还没有卡点；点上方按钮或在听歌快编里按 B 即可标记。": "Sin golpes aún; pulsa arriba o B en modo de marcado al ritmo.",
   "已记下大涟漪卡点，可在时间轴拖动金色菱形点微调。": "Golpe guardado; arrastra el diamante dorado en la línea de tiempo para ajustar.",
-  "已添加原地跳舞（小涟漪），点进时间轴可随时加入大涟漪卡点。": "Baile añadido (ondas suaves); selecciónalo en la línea de tiempo para añadir golpes clave."
+  "已添加原地跳舞（小涟漪），点进时间轴可随时加入大涟漪卡点。": "Baile añadido (ondas suaves); selecciónalo en la línea de tiempo para añadir golpes clave.",
+  "💥 卡点！": "💥 ¡Golpe!",
+  "踩拍！": "¡YA!",
+  "准备卡点": "Viene golpe",
+  "💃 原地跳舞中": "💃 Bailando",
+  "下一个卡点": "Próximo golpe",
+  "本曲后续无卡点": "Sin más golpes en esta canción",
+  "音游节拍预告轨": "Pista de aviso de ritmo",
+  "判定线": "Línea de golpe",
+  "提前 3 秒预告 · 缩圈撞边即卡点": "Aviso 3 s antes · golpea al cerrar el aro",
+  "🤝 {0}": "🤝 {0}",
+  "🫂 {0}": "🫂 {0}",
+  "🔄 {0} {1}圈": "🔄 {0} {1}×",
+  "💃 全员 · {0}卡点": "💃 Todos · {0} golpes",
+  "💃 全员跳舞": "💃 Baile grupal",
+  "💃 {0}卡点": "💃 {0} golpes",
+  "🧭 全员转身": "🧭 Giro grupal",
+  "🧭 取消朝向": "🧭 Sin dirección"
 }

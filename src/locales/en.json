@@ -1663,5 +1663,22 @@
   "小涟漪表示原地跳舞状态，大涟漪标出这段舞里要卡准的音乐点。也可以在时间轴上直接拖动条里的金色菱形点微调。": "Soft ripples show dancing state; big ripples mark key music hits. You can also drag the golden diamonds directly on the timeline bar.",
   "还没有卡点；点上方按钮或在听歌快编里按 B 即可标记。": "No beat hits yet — click above or press B in Tap-to-Edit mode.",
   "已记下大涟漪卡点，可在时间轴拖动金色菱形点微调。": "Big ripple beat saved — drag the golden diamond on the timeline to fine-tune.",
-  "已添加原地跳舞（小涟漪），点进时间轴可随时加入大涟漪卡点。": "Dance state added (soft ripples) — select it on the timeline to add big beat hits anytime."
+  "已添加原地跳舞（小涟漪），点进时间轴可随时加入大涟漪卡点。": "Dance state added (soft ripples) — select it on the timeline to add big beat hits anytime.",
+  "💥 卡点！": "💥 Hit!",
+  "踩拍！": "NOW!",
+  "准备卡点": "Beat incoming",
+  "💃 原地跳舞中": "💃 Dancing",
+  "下一个卡点": "Next beat",
+  "本曲后续无卡点": "No more beats in this song",
+  "音游节拍预告轨": "Rhythm beat cue runway",
+  "判定线": "Hit line",
+  "提前 3 秒预告 · 缩圈撞边即卡点": "3s lead-in · hit as the ring closes",
+  "🤝 {0}": "🤝 {0}",
+  "🫂 {0}": "🫂 {0}",
+  "🔄 {0} {1}圈": "🔄 {0} {1}×",
+  "💃 全员 · {0}卡点": "💃 All · {0} beats",
+  "💃 全员跳舞": "💃 All dance",
+  "💃 {0}卡点": "💃 {0} beats",
+  "🧭 全员转身": "🧭 All turn",
+  "🧭 取消朝向": "🧭 Clear facing"
 }

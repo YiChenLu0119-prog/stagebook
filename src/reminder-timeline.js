@@ -154,19 +154,51 @@ reminderHandle.addEventListener('keydown',event=>{
  const step=(event.key==='ArrowLeft'||event.key==='ArrowDown'?-1:1)*(event.shiftKey?1:.1);
  seek(event.key==='Home'?0:event.key==='End'?reminderPlaybackEnd():current+step,{preview:true});revealReminderCursor();
 });
+const handledReminderGestures=new WeakSet();
+function clearReminderRailGesture(){
+ if(reminderRailGesture?.cleanup)reminderRailGesture.cleanup();
+ reminderRailGesture=null;
+}
+function handleReminderRailGestureChange(event){
+ if(!reminderRailGesture||(event&&handledReminderGestures.has(event)))return;
+ if(event)handledReminderGestures.add(event);
+ event.preventDefault?.();
+ reminderRailGesture.at=performance.now();
+ if(Number.isFinite(event.scale)&&event.scale>0)setReminderRailZoom(reminderRailGesture.zoom*event.scale,reminderRailGesture.x);
+}
+function handleReminderRailGestureEnd(event){
+ if(!reminderRailGesture||(event&&handledReminderGestures.has(event)))return;
+ if(event){handledReminderGestures.add(event);event.preventDefault?.();}
+ clearReminderRailGesture();
+}
 reminderRail.addEventListener('wheel',event=>{
  if(!event.ctrlKey&&!event.metaKey)return;
- event.preventDefault();if(reminderRailGesture)return;
+ event.preventDefault();
+ if(reminderRailGesture){
+  if(performance.now()-reminderRailGesture.at<1500)return;
+  clearReminderRailGesture();
+ }
  const rect=reminderRail.getBoundingClientRect(),delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?rect.width:1);
+ if(!delta)return;
  setReminderRailZoom(reminderRailZoom*Math.exp(-Math.max(-100,Math.min(100,delta))*.008),event.clientX-rect.left);
 },{passive:false});
 reminderRail.addEventListener('gesturestart',event=>{
- event.preventDefault();const rect=reminderRail.getBoundingClientRect();
- reminderRailGesture={zoom:reminderRailZoom,x:Number.isFinite(event.clientX)?event.clientX-rect.left:rect.width/2};
+ event.preventDefault();clearReminderRailGesture();const rect=reminderRail.getBoundingClientRect(),target=event.target;
+ let cleanup=null;
+ if(target&&target!==reminderRail&&typeof target.addEventListener==='function'){
+  target.addEventListener('gesturechange',handleReminderRailGestureChange,{passive:false});
+  target.addEventListener('gestureend',handleReminderRailGestureEnd,{passive:false});
+  target.addEventListener('gesturecancel',handleReminderRailGestureEnd,{passive:false});
+  cleanup=()=>{
+   target.removeEventListener('gesturechange',handleReminderRailGestureChange);
+   target.removeEventListener('gestureend',handleReminderRailGestureEnd);
+   target.removeEventListener('gesturecancel',handleReminderRailGestureEnd);
+  };
+ }
+ reminderRailGesture={zoom:reminderRailZoom,x:Number.isFinite(event.clientX)?event.clientX-rect.left:rect.width/2,at:performance.now(),cleanup};
 },{passive:false});
-reminderRail.addEventListener('gesturechange',event=>{
- if(!reminderRailGesture)return;
- event.preventDefault();
- if(Number.isFinite(event.scale)&&event.scale>0)setReminderRailZoom(reminderRailGesture.zoom*event.scale,reminderRailGesture.x);
-},{passive:false});
-reminderRail.addEventListener('gestureend',event=>{if(reminderRailGesture)event.preventDefault();reminderRailGesture=null;},{passive:false});
+reminderRail.addEventListener('gesturechange',handleReminderRailGestureChange,{passive:false});
+reminderRail.addEventListener('gestureend',handleReminderRailGestureEnd,{passive:false});
+reminderRail.addEventListener('gesturecancel',handleReminderRailGestureEnd,{passive:false});
+window.addEventListener?.('gestureend',handleReminderRailGestureEnd,{passive:false});
+window.addEventListener?.('gesturecancel',handleReminderRailGestureEnd,{passive:false});

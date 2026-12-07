@@ -53,7 +53,8 @@ const song = (h) => h.api.state().lib.shows[0].songs[0];
   assert.equal(song(h).partnerLinks[0].end, null);
   assert(h.$('#stageFormationBar').innerHTML.includes('data-action="choreo-release"'), 'Active hold flips button to Release');
   assert(h.$('#stage').innerHTML.includes('data-choreo-inspect="link:'), 'Hand-holding bridge renders on stage');
-  assert(h.$('#bottomContent').innerHTML.includes('choreo-lane'), 'Timeline shows detail lane once link exists');
+  assert(!h.$('#bottomContent').innerHTML.includes('choreo-lane'), 'No separate detail lane: partner hold binds directly inside actor rows');
+  assert(h.$('#bottomContent').innerHTML.includes('choreo-hold') && h.$('#bottomContent').innerHTML.includes('data-choreo-actor="a"') && h.$('#bottomContent').innerHTML.includes('data-choreo-actor="b"'), 'Hold clip renders inside both Actor A and Actor B rows');
 
   // Drag Actor A alone while holding hands -> Actor B moves in lockstep!
   function dragActor(app, id, from, to, altKey = false) {
@@ -156,7 +157,9 @@ const song = (h) => h.api.state().lib.shows[0].songs[0];
   assert.equal(danceFx.kind, 'dance');
   assert.equal(danceFx.beats.length, 2, 'Both B taps stored directly inside dance.beats');
   assert(Math.abs(danceFx.beats[0] - 2.5) < 0.2 && Math.abs(danceFx.beats[1] - 4.0) < 0.2);
-  assert(h.$('#bottomContent').innerHTML.includes('data-choreo-beat="' + danceFx.id + ':0"'), 'Timeline renders golden beat diamond inside dance bar');
+  const timelineHtml = h.$('#bottomContent').innerHTML;
+  assert(!timelineHtml.includes('choreo-lane'), 'No separate 细节与卡点 lane: actions live directly inside each actor row');
+  assert(timelineHtml.includes('data-choreo-actor="a"') && timelineHtml.includes('data-choreo-beat="' + danceFx.id + ':0"'), 'Actor A row renders its dance bar and golden beat diamonds inline');
 
   // Consecutive B taps without pressing D first also auto-group into ONE unified dance+beats block!
   h.api.advance(5.0); // t = 10.0
@@ -187,13 +190,59 @@ const song = (h) => h.api.state().lib.shows[0].songs[0];
   h.api.undo();
   assert(song(h).stageEffects.some((f) => f.id === danceId), '1-step Undo restores unified dance+beats block');
 
-  // 7. Structure validation accepts valid choreo & rejects bad data
+  // 7. Rhythm-game advance beat cue in Walkthrough rehearsal view
+  run(h, 'pause();');
+  const hR = createApp();
+  run(hR, "selected=['a'];");
+  song(hR).stageEffects = [{ id: 'fx_rg', kind: 'dance', start: 1.0, end: 8.0, entityIds: ['a'], beats: [3.0, 4.2] }];
+  // 7a. Edit mode stays clean: NO approach rings drawn before beats
+  hR.api.seek(2.4);
+  assert(!hR.$('#stage').innerHTML.includes('class="approach-ring"'), 'Edit mode does not draw rehearsal approach rings');
+  // 7b. Walkthrough mode: 0.6s before beat -> approach circle on actor A + runway HUD with approaching diamond
+  run(hR, "rehearsal=true;focusActor='a';renderAll();");
+  assert(hR.$('#stage').innerHTML.includes('data-approach-actor="a"'), 'Walkthrough draws shrinking osu-style approach ring before beat');
+  assert(hR.$('#inspector').innerHTML.includes('id="rehearsalBeatCard"'), 'Walkthrough displays rhythm-game beat runway card');
+  assert(hR.$('#inspector').innerHTML.includes('class="beat-note'), 'Beat runway renders approaching golden beat diamond');
+  assert(hR.$('#inspector').innerHTML.includes('准备卡点'), 'Countdown switches to approaching status within 1.4s');
+  // 7c. Right at beat timestamp (t = 3.0) -> HUD flashes hit-now and stage bursts big golden ripple
+  hR.api.seek(3.0);
+  assert(hR.$('#inspector').innerHTML.includes('hit-now'), 'Beat card flashes hit-now right on the beat');
+  assert(hR.$('#inspector').innerHTML.includes('💥 卡点！'), 'Beat card shows hit confirmation right on the beat');
+  assert(hR.$('#stage').innerHTML.includes('#d89216'), 'Stage bursts big golden hit ripple at beat time');
+  // 7d. Preview scrub smoothly updates beat HUD live via updateRehearsalBeatHUD
+  hR.api.seek(3.6, { preview: true });
+  assert.equal(hR.$('#rehearsalBeatStatus').textContent, '准备卡点', 'Preview scrub updates beat runway status smoothly');
+  assert(hR.$('#rehearsalBeatNotes').innerHTML.includes('class="beat-note'), 'Preview scrub updates sliding beat notes smoothly');
+  // 7e. Actor with zero beats -> zero HUD noise; leaving Walkthrough hides compact stage strip too
+  assert(!hR.$('#stageBeatStrip').classList.contains('hidden'), 'Compact stage beat strip activates for mobile/fullscreen Walkthrough');
+  run(hR, "focusActor='b';renderAll();");
+  assert(!hR.$('#inspector').innerHTML.includes('rehearsalBeatCard'), 'Zero-beat actor gets zero beat HUD clutter');
+  assert(hR.$('#stageBeatStrip').classList.contains('hidden'), 'Compact stage beat strip hides when actor has zero beats');
+  run(hR, "focusActor='a';rehearsal=false;renderAll();");
+  assert(hR.$('#stageBeatStrip').classList.contains('hidden'), 'Leaving Walkthrough hides compact stage beat strip');
+
+  // 8. Actor-bound timeline packing: non-overlapping actions sit inline on Row 0, overlapping partner hold stacks inside BOTH actors' rows
+  const hPack = createApp();
+  song(hPack).stageEffects = [{ id: 'fx_inline', kind: 'dance', start: 6.0, end: 9.0, entityIds: ['a'], beats: [7.5] }];
+  song(hPack).partnerLinks = [{ id: 'lnk_both', type: 'hold', a: 'a', b: 'b', start: 1.0, end: 4.0 }];
+  hPack.api.renderTimeline();
+  const packHtml = hPack.$('#bottomContent').innerHTML;
+  assert(!packHtml.includes('choreo-lane'), 'Zero separate detail lane even with mixed dance + partner hold');
+  assert(packHtml.includes('data-choreo-id="fx_inline" data-choreo-actor="a"'), 'Dance binds directly inside Actor A row');
+  assert(!packHtml.includes('data-choreo-id="fx_inline" data-choreo-actor="b"'), 'Actor A dance does not clutter Actor B row');
+  assert(packHtml.includes('data-choreo-id="lnk_both" data-choreo-actor="a"') && packHtml.includes('data-choreo-id="lnk_both" data-choreo-actor="b"'), 'Partner hold binds inside both Actor A and Actor B rows');
+  const fxInlineStyle = packHtml.match(/data-choreo-id="fx_inline"[^>]*style="([^"]+)"/)?.[1] || '';
+  const lnkAStyle = packHtml.match(/data-choreo-id="lnk_both" data-choreo-actor="a"[^>]*style="([^"]+)"/)?.[1] || '';
+  assert(fxInlineStyle.includes('top:4px'), 'Non-overlapping dance sits inline on Row 0 beside Actor A walks');
+  assert(lnkAStyle.includes('top:34px'), 'Overlapping hold stacks neatly onto Row 1 inside Actor A row');
+
+  // 9. Structure validation accepts valid choreo & rejects bad data
   assert.equal(h.C.checkStructure(h.api.state().lib), h.api.state().lib);
   const bad = h.C.clone(h.api.state().lib);
   bad.shows[0].songs[0].partnerLinks = [{ id: 'bad', type: 'spin', a: 'a', b: 'a', start: 0 }];
   assert.throws(() => h.C.checkStructure(bad), 'Rejects self-partner link');
 
-  // 8. Zero missing translations across en, zh-TW, es, ja on all choreo surfaces
+  // 9. Zero missing translations across en, zh-TW, es, ja on all choreo & rehearsal rhythm surfaces
   for (const lang of ['en', 'zh-TW', 'es', 'ja']) {
     const hl = createApp();
     hl.api.setInterfaceLanguage(lang);
@@ -213,10 +262,16 @@ const song = (h) => h.api.state().lib.shows[0].songs[0];
     const linkId = song(hl).partnerLinks[0].id;
     run(hl, `inspect={type:'choreo-fx',id:${JSON.stringify(fxId)}};renderInspector();`);
     run(hl, `inspect={type:'choreo-link',id:${JSON.stringify(linkId)}};renderInspector();`);
+    // Exercise every Walkthrough rhythm-game HUD state (next beat, dancing, near, hit-now, done)
+    song(hl).stageEffects.push({ id: 'fx_i18n_rg', kind: 'dance', start: 5.0, end: 12.0, entityIds: ['a'], beats: [9.0] });
+    run(hl, "rehearsal=true;focusActor='a';");
+    for (const ts of [2.0, 6.0, 8.3, 9.0, 15.0]) {
+      hl.api.seek(ts);
+    }
     assert.deepEqual(Array.from(run(hl, 'StageI18n.missing')), [], `Zero missing choreo translations in ${lang}`);
   }
 
-  console.log('PASS: optional facing/clear/360° turn, partner hold+synced walk+Alt override+release, hug pull-in/halo, pivot-A & midpoint spins, live music tap-to-edit (B/D/T/M), timeline polish & Undo, validation, and 5-language completeness');
+  console.log('PASS: optional facing/clear/360° turn, partner hold+synced walk+Alt override+release, hug pull-in/halo, pivot-A & midpoint spins, live music tap-to-edit (B/D/T/M), rhythm-game rehearsal beat cue, timeline polish & Undo, validation, and 5-language completeness');
 })().catch((err) => {
   console.error(err);
   process.exitCode = 1;

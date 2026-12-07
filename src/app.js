@@ -253,6 +253,7 @@ function paintInspector(html,key=JSON.stringify([showId,songId,tool,inspect.type
 function renderInspector(){
  $('#inspectorTitle').textContent=rehearsal?tr('演员排练'):tr('详情与笔记');
  if(rehearsal){renderRehearsal();return;}
+ $('#stageBeatStrip')?.classList.add('hidden');
  if(typeof renderChoreoInspector==='function'&&renderChoreoInspector())return;
  if(renderHumanInspector())return;
  const t=target()||song();if(!target())inspect={type:'song',id:songId};const type=inspect.type==='song-settings'?'song':inspect.type,q=song();
@@ -337,10 +338,13 @@ function renderRehearsal(){
   ui`<button data-action="actor-records" class="full">查看我的全部记录</button><button data-action="session-actor" class="full">我的排练提示单</button>`;
  const role=ui`<label class="field inspector-role"><span>这首曲目，我是</span><select id="focusActor">${q.castIds.map(id=>`<option value="${esc(id)}" ${id===focusActor?'selected':''}>${esc(displayName(entity(id)))}</option>`).join('')}</select></label>`;
  const near=!!next&&next.start-current<=3;
+ const beatHUD=typeof rehearsalBeatHUDHTML==='function'?rehearsalBeatHUDHTML(q,focusActor,current):'';
  const html=ui`<div class="inspector-rehearsal"><div class="rehearsal-card ${near?'urgent':''}"><div class="rehearsal-card-head">${en?`<span class="rehearsal-actor-dot" style="background:${safeColor(en.color)}" aria-hidden="true">${esc(en.label)}</span>`:''}<div class="eyebrow">下一次移动</div></div><div class="big" id="nextCountdown">${next?(next.start-current).toFixed(1)+tr(' 秒'):'—'}</div><div class="inspector-next-action">${esc(next?.cue.title||tr('本曲目没有后续移动'))}</div>${nextTrigger?`<div class="rehearsal-trigger-lyric">♪ “${esc(nextTrigger.text)}”</div>`:''}${moveNav}</div>
+ ${beatHUD}
  <section class="rehearsal-notes"><h3>当前行动</h3>${instructions||tr('<p class="context-tip">这一步保持站位，等待下一次行动。</p>')}${notes}${visibleLyrics}</section>
  ${role}${inspectorDisclosure('rehearsal-records',tr('排练记录'),references)}</div>`;
  paintInspector(html,'rehearsal:'+showId+'/'+songId);
+ if(typeof updateRehearsalBeatHUD==='function')updateRehearsalBeatHUD();
 }
 function renderBottom(){
  $('#timelineZoomBar').classList.toggle('hidden',bottomTab!=='timeline');
@@ -384,6 +388,7 @@ function seek(t,{preview=false}={}){
  if(!reminderOpen)renderStage();
  updateTransport();
  if(!preview){renderEditorBar();if(rehearsal)renderRehearsal();}
+ else if(rehearsal&&typeof updateRehearsalBeatHUD==='function')updateRehearsalBeatHUD();
 }
 async function play(immediate=false,silent=false){
  if(playing||countdownTimer){pause();return;}const request=++audioPlayGeneration,identity=song();
@@ -402,7 +407,7 @@ function tick(now){
  if(loop&&current>=loop.end&&!(loop.transport&&!transportRange)){if(transportRange&&!operationPrefs.repeatLoop){pause();seek(loop.start);return;}seek(loop.start);if(audioPlayable()&&!audioSilentMode&&current<audioDuration)audio.play().catch(()=>{if(playing){pause();toast(tr('音乐未能继续播放，请重新点播放。'));}});}else if(current>=playbackEnd()){seek(playbackEnd());pause();return;}
  if(syncPlaybackContext()){renderInspector();renderEditorBar();renderBottom();}
  if(typeof tapDanceId!=='undefined'&&tapDanceId){const liveFx=(song()?.stageEffects||[]).find(f=>f.id===tapDanceId);if(liveFx&&current>liveFx.start)liveFx.end=Math.max(timeRound(liveFx.start+.4),timeRound(current));}
- if(!tick.lastRender||now-tick.lastRender>33){if(!reminderOpen)renderStage();updateTransport();tick.lastRender=now;}
+ if(!tick.lastRender||now-tick.lastRender>(rehearsal?20:33)){if(!reminderOpen)renderStage();updateTransport();if(rehearsal&&typeof updateRehearsalBeatHUD==='function')updateRehearsalBeatHUD();tick.lastRender=now;}
  const key=C.moveEvents(song()).filter(e=>e.start<=current&&e.end>=current).map(e=>e.move.id).join('|')+'|'+currentLyric()?.id;
  if(rehearsal&&key!==lastNoteKey){renderRehearsal();lastNoteKey=key;}else if(rehearsal){const next=C.moveEvents(song()).find(e=>e.start>current+.02&&e.move.entityId===focusActor);if($('#nextCountdown')){$('#nextCountdown').textContent=next?(next.start-current).toFixed(1)+tr(' 秒'):'—';$('#nextCountdown').closest('.rehearsal-card')?.classList.toggle('urgent',!!next&&next.start-current<=3);}}
  if(bottomTab==='lyrics'&&key!==tick.lyricKey){renderBottom();tick.lyricKey=key;}

@@ -127,6 +127,33 @@ function choreoStageUnderlayHTML(q,visualScale){
   }
  }
 
+ // A2. Rhythm-game approach circles (音游缩圈) in Walkthrough rehearsal view!
+ if(rehearsal){
+  const approachLead=1.4;
+  const ringDrawnFor=new Set();
+  for(const item of C.approachBeats(q,t,approachLead)){
+   const fx=item.fx;
+   const targets=(Array.isArray(fx.entityIds)&&fx.entityIds.length?fx.entityIds:q.castIds||[])
+    .filter(id=>q.castIds.includes(id)||q.propIds.includes(id));
+   const remFrac=1-item.progress; // 1 -> 0 as circle closes in
+   const near=item.remaining<=.42;
+   for(const id of targets){
+    const p=stagePositionForChoreo(q,id,t);
+    if(!p)continue;
+    const dim=focusActor!==id;
+    const targetRimR=baseR*1.16;
+    if(!ringDrawnFor.has(id)){
+     ringDrawnFor.add(id);
+     html+=`<circle cx="${p.x}" cy="${p.y}" r="${targetRimR.toFixed(2)}" fill="none" stroke="${near?'#f2b224':'#c7912a'}" stroke-width="${dim?.32:.62}" stroke-dasharray="1.6 1.1" opacity="${dim?.22:(near?.95:.65)}" pointer-events="none"/>`;
+    }
+    const approachR=targetRimR+baseR*remFrac*2.95;
+    const op=Math.min(1,(.28+item.progress*.72)*(dim?.22:1)).toFixed(3);
+    const sw=(dim?.38:(near?1.25:.82)).toFixed(2);
+    html+=`<circle cx="${p.x}" cy="${p.y}" r="${approachR.toFixed(2)}" fill="none" stroke="${near?'#f5b82e':'#d49b2c'}" stroke-width="${sw}" opacity="${op}" class="approach-ring" data-approach-actor="${esc(id)}" pointer-events="none"/>`;
+   }
+  }
+ }
+
  // B. Partner interactions: spins, hugs, and hand-holding bridges
  const activeLinks=C.activePartnerLinks(q,t);
  const heldPairs=new Set();
@@ -546,18 +573,129 @@ function handleTapEditKey(e,typing,cmd){
 }
 
 // =========================================================================
+// 3B. Rehearsal Rhythm-Game Beat Runway HUD (排练视图音游卡点提前预告)
+// =========================================================================
+
+const REHEARSAL_BEAT_WINDOW=3.0;
+function rehearsalBeatRunwayNotesHTML(beats,t){
+ const hitX=18,spanW=80;
+ let html='';
+ for(const b of beats){
+  const dt=b.time-t;
+  if(dt<-.32||dt>REHEARSAL_BEAT_WINDOW)continue;
+  const pct=hitX+(dt/REHEARSAL_BEAT_WINDOW)*spanW;
+  const isHit=dt<=.08&&dt>=-.26;
+  const isNear=dt>.08&&dt<=.55;
+  const op=dt<0?Math.max(0,1+dt/.32):dt>REHEARSAL_BEAT_WINDOW-.35?Math.max(0,(REHEARSAL_BEAT_WINDOW-dt)/.35):1;
+  html+=`<span class="beat-note${isHit?' hit':isNear?' near':''}" style="left:${pct.toFixed(2)}%;opacity:${op.toFixed(2)}" aria-hidden="true"></span>`;
+ }
+ return html;
+}
+function rehearsalBeatSummaryState(q,actorId,beats,t){
+ const activeDance=(q.stageEffects||[]).some(f=>{
+  if(!f||f.kind!=='dance')return false;
+  if(Array.isArray(f.entityIds)&&f.entityIds.length&&!f.entityIds.includes(actorId))return false;
+  const end=C.finite(f.end)&&f.end>=f.start?f.end:f.start+4;
+  return t>=f.start-.05&&t<=end+.05;
+ });
+ const hitting=beats.find(b=>b.time-t<=.08&&t-b.time<=.26);
+ const upcoming=beats.find(b=>b.time>t+.02);
+ const rem=upcoming?upcoming.time-t:null;
+ let status,timer,stateCls='';
+ if(hitting){
+  status=tr('💥 卡点！');timer=tr('踩拍！');stateCls='hit-now';
+ }else if(rem!==null&&rem<=1.4){
+  status=tr('准备卡点');timer=rem.toFixed(1)+tr(' 秒');stateCls='near';
+ }else if(activeDance){
+  status=tr('💃 原地跳舞中');timer=rem!==null?rem.toFixed(1)+tr(' 秒'):'—';stateCls='dancing';
+ }else if(rem!==null){
+  status=tr('下一个卡点');timer=rem.toFixed(1)+tr(' 秒');
+ }else{
+  status=tr('本曲后续无卡点');timer='—';
+ }
+ return {status,timer,stateCls};
+}
+function rehearsalBeatHUDHTML(q,actorId,t){
+ const beats=C.actorBeats(q,actorId);
+ if(!beats.length)return '';
+ const {status,timer,stateCls}=rehearsalBeatSummaryState(q,actorId,beats,t);
+ const notes=rehearsalBeatRunwayNotesHTML(beats,t);
+ return `<div id="rehearsalBeatCard" class="rehearsal-beat-card ${stateCls}" aria-live="off">`+
+  `<div class="rehearsal-beat-head"><span id="rehearsalBeatStatus" class="rehearsal-beat-status">${esc(status)}</span><strong id="rehearsalBeatTimer" class="rehearsal-beat-timer">${esc(timer)}</strong></div>`+
+  `<div id="rehearsalBeatRunway" class="rehearsal-beat-runway" aria-label="${esc(tr('音游节拍预告轨'))}">`+
+   `<span class="beat-tick" style="left:44.67%"></span><span class="beat-tick" style="left:71.33%"></span>`+
+   `<span class="beat-judge-line" aria-hidden="true"><span class="beat-judge-target"></span></span>`+
+   `<div id="rehearsalBeatNotes" class="rehearsal-beat-notes">${notes}</div>`+
+  `</div>`+
+  `<div class="rehearsal-beat-foot"><span>${esc(tr('判定线'))}</span><span>${esc(tr('提前 3 秒预告 · 缩圈撞边即卡点'))}</span></div>`+
+ `</div>`;
+}
+function updateRehearsalBeatHUD(){
+ const q=song(),beats=rehearsal&&q?C.actorBeats(q,focusActor):[];
+ const strip=$('#stageBeatStrip');
+ if(!rehearsal||!beats.length){
+  if(strip)strip.classList.add('hidden');
+  return;
+ }
+ const {status,timer,stateCls}=rehearsalBeatSummaryState(q,focusActor,beats,current);
+ const notesHTML=rehearsalBeatRunwayNotesHTML(beats,current);
+ const card=$('#rehearsalBeatCard');
+ if(card){
+  card.classList.remove('dancing','near','hit-now');
+  if(stateCls)card.classList.add(stateCls);
+  const st=$('#rehearsalBeatStatus'),tm=$('#rehearsalBeatTimer'),nt=$('#rehearsalBeatNotes');
+  if(st&&st.textContent!==status)st.textContent=status;
+  if(tm&&tm.textContent!==timer)tm.textContent=timer;
+  if(nt)nt.innerHTML=notesHTML;
+ }
+ if(strip){
+  strip.classList.remove('hidden','dancing','near','hit-now');
+  if(stateCls)strip.classList.add(stateCls);
+  let st=$('#stageBeatStatus'),tm=$('#stageBeatTimer'),nt=$('#stageBeatNotes');
+  if(!strip.innerHTML||!st||!nt){
+   strip.innerHTML=`<div class="stage-beat-meta"><span id="stageBeatStatus" class="rehearsal-beat-status"></span><strong id="stageBeatTimer" class="rehearsal-beat-timer"></strong></div>`+
+    `<div class="rehearsal-beat-runway stage-beat-runway" aria-label="${esc(tr('音游节拍预告轨'))}">`+
+     `<span class="beat-tick" style="left:44.67%"></span><span class="beat-tick" style="left:71.33%"></span>`+
+     `<span class="beat-judge-line" aria-hidden="true"><span class="beat-judge-target"></span></span>`+
+     `<div id="stageBeatNotes" class="rehearsal-beat-notes"></div>`+
+    `</div>`;
+   st=$('#stageBeatStatus');tm=$('#stageBeatTimer');nt=$('#stageBeatNotes');
+  }
+  if(st&&st.textContent!==status)st.textContent=status;
+  if(tm&&tm.textContent!==timer)tm.textContent=timer;
+  if(nt)nt.innerHTML=notesHTML;
+ }
+}
+
+// =========================================================================
 // 4. Timeline Polish Lane + Choreo Inspector (精修)
 // =========================================================================
 
-function choreoLinkSummary(l){
+function choreoLinkSummary(l,forEntityId=null){
  const a=entity(l.a)?.label||l.a,b=entity(l.b)?.label||l.b;
+ const turns=Math.abs(l.turns??1);
+ if(forEntityId&&(l.a===forEntityId||l.b===forEntityId)){
+  const other=l.a===forEntityId?b:a;
+  if(l.type==='hold')return ui`🤝 ${other}`;
+  if(l.type==='hug')return ui`🫂 ${other}`;
+  return ui`🔄 ${other} ${turns}圈`;
+ }
  if(l.type==='hold')return ui`🤝 ${a}+${b}`;
  if(l.type==='hug')return ui`🫂 ${a}+${b}`;
- const turns=Math.abs(l.turns??1);
  return ui`🔄 ${a}+${b} ${turns}圈`;
 }
-function choreoFxSummary(f){
- const who=f.entityIds?.length?(f.entityIds.length===1?(entity(f.entityIds[0])?.label||f.entityIds[0]):ui`${f.entityIds.length}人`):tr('全员');
+function choreoFxSummary(f,forEntityId=null){
+ const isAll=!Array.isArray(f.entityIds)||!f.entityIds.length;
+ if(forEntityId){
+  if(f.kind==='hit')return (f.strength==='big'?'💥':'✦')+(isAll?' '+tr('全员'):'');
+  if(f.kind==='dance'){
+   const n=Array.isArray(f.beats)?f.beats.length:0;
+   if(isAll)return n?ui`💃 全员 · ${n}卡点`:tr('💃 全员跳舞');
+   return n?ui`💃 ${n}卡点`:tr('💃 原地跳舞');
+  }
+  return isAll?tr('🧭 全员转身'):(f.clearFacing?tr('🧭 取消朝向'):tr('🧭 转身'));
+ }
+ const who=!isAll?(f.entityIds.length===1?(entity(f.entityIds[0])?.label||f.entityIds[0]):ui`${f.entityIds.length}人`):tr('全员');
  if(f.kind==='hit')return (f.strength==='big'?'💥 ':'✦ ')+who;
  if(f.kind==='dance'){
   const n=Array.isArray(f.beats)?f.beats.length:0;
@@ -566,12 +704,17 @@ function choreoFxSummary(f){
  return '🧭 '+who;
 }
 
-function choreoTimelineLaneHTML(q,pixelsPerSecond){
- const links=Array.isArray(q.partnerLinks)?q.partnerLinks:[];
- const fxs=Array.isArray(q.stageEffects)?q.stageEffects:[];
- if(!links.length&&!fxs.length&&!tapEditMode)return '';
+function choreoActorLaneClips(q,entityId,pixelsPerSecond,moveSpans=[]){
+ const isCast=Array.isArray(q.castIds)&&q.castIds.includes(entityId);
+ const links=(Array.isArray(q.partnerLinks)?q.partnerLinks:[]).filter(l=>l.a===entityId||l.b===entityId);
+ const fxs=(Array.isArray(q.stageEffects)?q.stageEffects:[]).filter(f=>{
+  const hasIds=Array.isArray(f.entityIds)&&f.entityIds.length>0;
+  return hasIds?f.entityIds.includes(entityId):isCast;
+ });
+ if(!links.length&&!fxs.length)return {html:'',minHeight:0};
  const songEnd=Math.max(time(),current+2);
  const minVisualSec=30/Math.max(1,pixelsPerSecond);
+ const pad=4/Math.max(1,pixelsPerSecond);
  const items=[];
  for(const l of links){
   const end=l.end!=null?l.end:songEnd;
@@ -582,14 +725,16 @@ function choreoTimelineLaneHTML(q,pixelsPerSecond){
   items.push({kind:'fx',obj:f,start:f.start,end});
  }
  items.sort((a,b)=>a.start-b.start||(b.end-b.start)-(a.end-a.start));
- const rowEnds=[];
+ // Row 0 starts with this actor's walk clips so non-overlapping actions sit inline on Row 0,
+ // while simultaneous actions (e.g. holding hands while walking) stack cleanly underneath!
+ const rows=[moveSpans.map(s=>[s.start,s.end+pad])];
  for(const it of items){
-  let r=rowEnds.findIndex(end=>end<=it.start+1e-4);
-  if(r<0){r=rowEnds.length;rowEnds.push(0);}
+  let r=rows.findIndex(intervals=>intervals.every(([a,b])=>b<=it.start+1e-4||a>=it.end+pad-1e-4));
+  if(r<0){r=rows.length;rows.push([]);}
   it.row=r;
-  rowEnds[r]=it.end+4/Math.max(1,pixelsPerSecond);
+  rows[r].push([it.start,it.end+pad]);
  }
- const rowH=28,laneH=Math.max(36,rowEnds.length*rowH+8);
+ const rowH=30,minHeight=rows.length>1?(rows.length*rowH+6):0;
  let bars='';
  for(const it of items){
   const top=4+it.row*rowH;
@@ -597,14 +742,16 @@ function choreoTimelineLaneHTML(q,pixelsPerSecond){
    const l=it.obj,end=l.end!=null?l.end:songEnd,dur=Math.max(.4,end-l.start);
    const active=inspect.type==='choreo-link'&&inspect.id===l.id;
    const cls=l.type==='hug'?'choreo-hug':l.type==='spin'?'choreo-spin':'choreo-hold';
-   bars+=`<div class="cuebar choreo-clip ${cls} ${active?'active':''}" data-choreo-bar="link" data-choreo-id="${esc(l.id)}" role="button" tabindex="0" title="${esc(choreoLinkSummary(l))} · ${fmt(l.start)}–${l.end!=null?fmt(l.end):tr('持续到松手')}" style="top:${top}px;height:24px;left:${l.start*pixelsPerSecond}px;width:${Math.max(22,dur*pixelsPerSecond)}px">`+
-    `<span class="clip-edge left-edge" data-choreo-edge="left"></span><span class="clip-caption">${esc(choreoLinkSummary(l))}</span>`+
+   const caption=choreoLinkSummary(l,entityId);
+   bars+=`<div class="cuebar choreo-clip ${cls} ${active?'active':''}" data-choreo-bar="link" data-choreo-id="${esc(l.id)}" data-choreo-actor="${esc(entityId)}" role="button" tabindex="0" title="${esc(choreoLinkSummary(l))} · ${fmt(l.start)}–${l.end!=null?fmt(l.end):tr('持续到松手')}" style="top:${top}px;height:26px;left:${l.start*pixelsPerSecond}px;width:${Math.max(22,dur*pixelsPerSecond)}px">`+
+    `<span class="clip-edge left-edge" data-choreo-edge="left"></span><span class="clip-caption">${esc(caption)}</span>`+
     (l.end!=null?`<span class="clip-edge right-edge" data-choreo-edge="right"></span>`:'')+`</div>`;
   }else{
    const f=it.obj,active=inspect.type==='choreo-fx'&&inspect.id===f.id;
+   const caption=choreoFxSummary(f,entityId);
    if(f.kind==='hit'){
     const isBig=f.strength!=='normal';
-    bars+=`<div class="choreo-hit-pin ${isBig?'big':''} ${active?'active':''}" data-choreo-bar="fx" data-choreo-id="${esc(f.id)}" role="button" tabindex="0" title="${esc(choreoFxSummary(f))} · ${fmt(f.start)}" style="top:${top}px;left:${f.start*pixelsPerSecond}px"><span>${isBig?'💥':'✦'}</span></div>`;
+    bars+=`<div class="choreo-hit-pin ${isBig?'big':''} ${active?'active':''}" data-choreo-bar="fx" data-choreo-id="${esc(f.id)}" data-choreo-actor="${esc(entityId)}" role="button" tabindex="0" title="${esc(choreoFxSummary(f))} · ${fmt(f.start)}" style="top:${top}px;left:${f.start*pixelsPerSecond}px"><span>${isBig?'💥':'✦'}</span></div>`;
    }else{
     const end=C.finite(f.end)&&f.end>=f.start?f.end:f.start+(f.kind==='turn'?.5:4);
     const dur=Math.max(.35,end-f.start);
@@ -613,12 +760,12 @@ function choreoTimelineLaneHTML(q,pixelsPerSecond){
      const px=Math.max(4,(bt-f.start)*pixelsPerSecond);
      return `<span class="choreo-beat-dot" data-choreo-beat="${esc(f.id)}:${bi}" title="${esc(ui`大涟漪卡点 · ${fmt(bt)}（左右拖动微调）`)}" style="left:${px.toFixed(1)}px"></span>`;
     }).join(''):'';
-    bars+=`<div class="cuebar choreo-clip ${cls} ${active?'active':''}" data-choreo-bar="fx" data-choreo-id="${esc(f.id)}" role="button" tabindex="0" title="${esc(choreoFxSummary(f))} · ${fmt(f.start)}–${fmt(end)}" style="top:${top}px;height:24px;left:${f.start*pixelsPerSecond}px;width:${Math.max(20,dur*pixelsPerSecond)}px">`+
-     `<span class="clip-edge left-edge" data-choreo-edge="left"></span><span class="clip-caption">${esc(choreoFxSummary(f))}</span>${beatDots}<span class="clip-edge right-edge" data-choreo-edge="right"></span></div>`;
+    bars+=`<div class="cuebar choreo-clip ${cls} ${active?'active':''}" data-choreo-bar="fx" data-choreo-id="${esc(f.id)}" data-choreo-actor="${esc(entityId)}" role="button" tabindex="0" title="${esc(choreoFxSummary(f))} · ${fmt(f.start)}–${fmt(end)}" style="top:${top}px;height:26px;left:${f.start*pixelsPerSecond}px;width:${Math.max(20,dur*pixelsPerSecond)}px">`+
+     `<span class="clip-edge left-edge" data-choreo-edge="left"></span><span class="clip-caption">${esc(caption)}</span>${beatDots}<span class="clip-edge right-edge" data-choreo-edge="right"></span></div>`;
    }
   }
  }
- return `<div class="lane choreo-lane" style="min-height:${laneH}px"><div class="lanename"><span class="lane-title">${esc(tr('细节与卡点'))}</span></div><div class="lanetrack" data-seek="true" style="min-height:${laneH}px">${bars}</div></div>`;
+ return {html:bars,minHeight};
 }
 
 function renderChoreoInspector(){
@@ -683,8 +830,11 @@ function choreoTimelinePointerDown(ev,bar){
  ev.preventDefault();
  if(rehearsal){
   pause();
+  const actorId=bar.dataset.choreoActor;
+  if(actorId&&q.castIds.includes(actorId))focusActor=actorId;
   const bt=beatEl?item.beats?.[+beatEl.dataset.choreoBeat.split(':')[1]]:null;
   seek(C.finite(bt)?bt:item.start);
+  renderAll();
   return true;
  }
  pause();

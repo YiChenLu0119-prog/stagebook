@@ -266,6 +266,36 @@
     }
     return out;
   }
+  function approachBeats(song,time,lead=1.4){
+    const list=Array.isArray(song?.stageEffects)?song.stageEffects:[];
+    const out=[];
+    for(const fx of list){
+      if(!fx||!finite(fx.start))continue;
+      const times=fx.kind==='dance'&&Array.isArray(fx.beats)?fx.beats:fx.kind==='hit'?[fx.start]:[];
+      for(const bt of times){
+        if(!finite(bt))continue;
+        const rem=bt-time;
+        if(rem>1e-4&&rem<=lead){
+          out.push({fx,beatTime:bt,remaining:rem,progress:Math.max(0,Math.min(1,1-rem/lead))});
+        }
+      }
+    }
+    return out.sort((a,b)=>a.beatTime-b.beatTime);
+  }
+  function actorBeats(song,entityId){
+    const list=Array.isArray(song?.stageEffects)?song.stageEffects:[];
+    const out=[];
+    for(const fx of list){
+      if(!fx||!finite(fx.start))continue;
+      if(Array.isArray(fx.entityIds)&&fx.entityIds.length&&!fx.entityIds.includes(entityId))continue;
+      if(fx.kind==='dance'&&Array.isArray(fx.beats)){
+        for(const bt of fx.beats)if(finite(bt))out.push({time:bt,fx});
+      }else if(fx.kind==='hit'){
+        out.push({time:fx.start,fx});
+      }
+    }
+    return out.sort((a,b)=>a.time-b.time);
+  }
   function beforeCue(song,cueId,entityId){
     const list=events(song),index=list.findIndex(e=>e.cue.id===cueId);
     if(index<0)return clone(song.initial?.[entityId]||null);
@@ -531,6 +561,6 @@
     if(!ref)return {start:annotation.start,end:annotation.end,missing:false};
     const source=noteSource(show,ref);return {start:source.start,end:source.end,missing:source.missing};
   }
-  const api={rehearsalVideoMimes,clone,id,finite,point,segment,bendSegment,insertRoutePoint,removeRoutePoint,insertSharpCorner,convertToPolyline,flatten,along,path,inside,crosses,allowed,events,moveEvent,moveEvents,cuePlaybackEnd,position,basePosition,visualPosition,activePartnerLinks,heldPartners,facingState,facing,activeEffects,normalizeAngle,beforeCue,cuePosition,setDestinations,setInitialPositions,removeActions,total,issues,checkStructure,validVocalNote,safePath,newSong,newShow,dataFingerprint,showFingerprint,handoffState,checkRehearsalMetadata,noteSource,annotationRange};
+  const api={rehearsalVideoMimes,clone,id,finite,point,segment,bendSegment,insertRoutePoint,removeRoutePoint,insertSharpCorner,convertToPolyline,flatten,along,path,inside,crosses,allowed,events,moveEvent,moveEvents,cuePlaybackEnd,position,basePosition,visualPosition,activePartnerLinks,heldPartners,facingState,facing,activeEffects,approachBeats,actorBeats,normalizeAngle,beforeCue,cuePosition,setDestinations,setInitialPositions,removeActions,total,issues,checkStructure,validVocalNote,safePath,newSong,newShow,dataFingerprint,showFingerprint,handoffState,checkRehearsalMetadata,noteSource,annotationRange};
   root.StageCore=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

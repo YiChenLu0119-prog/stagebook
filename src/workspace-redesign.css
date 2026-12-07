@@ -953,11 +953,11 @@ body.autosave-calm .topbar>button[data-action="save"]:hover{color:var(--text);bo
 .choreo-inspector-group .row button.danger{border-color:color-mix(in srgb,var(--danger) 45%,var(--hairline))}
 .facing-handle{touch-action:none}
 .facing-handle:hover circle:last-child{fill:var(--gold);stroke:#3b2811}
-.choreo-lane .lanename{color:var(--gold);font-weight:550}
 .choreo-clip.choreo-hold{background:#9b732d}
 .choreo-clip.choreo-hug{background:#b1574a}
 .choreo-clip.choreo-spin{background:#477482}
-.choreo-clip.choreo-dance{background:#665a9a}
+.choreo-clip.choreo-dance{background:#665a9a;overflow:visible;padding-top:2px!important}
+.choreo-clip.choreo-dance .clip-caption{font-size:10px;line-height:1.15}
 .choreo-clip.choreo-turn{background:#73664e}
 .choreo-hit-pin{
  position:absolute;top:5px;transform:translateX(-50%);z-index:3;
@@ -974,14 +974,13 @@ body.autosave-calm .topbar>button[data-action="save"]:hover{color:var(--text);bo
  display:inline-flex;align-items:center;gap:4px;padding:2px;border-radius:8px;
  background:color-mix(in srgb,var(--desk) 70%,#665a9a 22%);border:1px solid #8a7ec466
 }
-.choreo-clip.choreo-dance{overflow:visible}
 .choreo-beat-dot{
- position:absolute;top:50%;width:11px;height:11px;z-index:4;
- transform:translate(-50%,-50%) rotate(45deg);border-radius:2px;
+ position:absolute;bottom:-1px;width:9px;height:9px;z-index:4;
+ transform:translateX(-50%) rotate(45deg);border-radius:2px;
  background:linear-gradient(135deg,#ffe28a,#e29b1e);border:1.5px solid #3c2607;
  box-shadow:0 0 8px #f5b93b99;cursor:ew-resize;touch-action:none
 }
-.choreo-beat-dot:hover{transform:translate(-50%,-50%) rotate(45deg) scale(1.25);border-color:#fff}
+.choreo-beat-dot:hover{transform:translateX(-50%) rotate(45deg) scale(1.28);border-color:#fff}
 .choreo-beats-section{
  display:grid;gap:7px;margin:10px 0 12px;padding:10px;border-radius:9px;
  background:var(--desk);border:1px solid var(--hairline)
@@ -994,6 +993,87 @@ body.autosave-calm .topbar>button[data-action="save"]:hover{color:var(--text);bo
 .choreo-beat-row input{flex:1;min-width:0;padding:4px 7px;font-size:12px}
 .choreo-beat-row button{border:1px solid var(--hairline);background:var(--surface);border-radius:6px;min-width:26px;min-height:26px;padding:2px 6px}
 .choreo-beat-icon{font-size:12px;flex:none}
+/* Rehearsal Rhythm-Game Beat Runway HUD */
+.rehearsal-beat-card{
+ display:grid;gap:7px;padding:10px 12px;margin:0 0 12px;border-radius:11px;
+ background:linear-gradient(150deg,color-mix(in srgb,var(--surface) 92%,#665a9a 8%),var(--desk));
+ border:1px solid var(--hairline);transition:border-color .12s,box-shadow .12s
+}
+.rehearsal-beat-card.dancing{border-color:#8a7ec488}
+.rehearsal-beat-card.near{border-color:var(--accent-border);box-shadow:0 0 14px color-mix(in srgb,var(--gold) 18%,transparent)}
+.rehearsal-beat-card.hit-now{
+ border-color:var(--gold);
+ background:linear-gradient(150deg,color-mix(in srgb,var(--gold) 24%,var(--surface)),var(--desk));
+ box-shadow:0 0 22px color-mix(in srgb,var(--gold) 36%,transparent)
+}
+.rehearsal-beat-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rehearsal-beat-status{font-size:11.5px;font-weight:600;color:var(--muted)}
+.rehearsal-beat-card.near .rehearsal-beat-status,.rehearsal-beat-card.hit-now .rehearsal-beat-status{color:var(--gold)}
+.rehearsal-beat-timer{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text)}
+.rehearsal-beat-card.hit-now .rehearsal-beat-timer{color:#ffe69b;transform:scale(1.06)}
+.rehearsal-beat-runway{
+ position:relative;height:36px;border-radius:8px;overflow:hidden;
+ background:color-mix(in srgb,var(--bg) 82%,#000);
+ border:1px solid var(--hairline)
+}
+.rehearsal-beat-runway::before{
+ content:"";position:absolute;left:0;right:0;top:50%;height:1px;
+ background:color-mix(in srgb,var(--hairline) 75%,transparent)
+}
+.beat-tick{position:absolute;top:7px;bottom:7px;width:1px;background:color-mix(in srgb,var(--hairline) 65%,transparent);pointer-events:none}
+.beat-judge-line{
+ position:absolute;left:18%;top:0;bottom:0;width:2px;transform:translateX(-50%);
+ background:linear-gradient(to bottom,transparent,var(--gold),transparent);z-index:2
+}
+.beat-judge-target{
+ position:absolute;left:50%;top:50%;width:16px;height:16px;
+ transform:translate(-50%,-50%) rotate(45deg);border-radius:3px;
+ border:2px solid var(--gold);background:color-mix(in srgb,var(--gold) 16%,transparent);
+ box-shadow:0 0 10px color-mix(in srgb,var(--gold) 45%,transparent)
+}
+.rehearsal-beat-card.hit-now .beat-judge-target{
+ background:var(--gold);box-shadow:0 0 16px #ffd466
+}
+.rehearsal-beat-notes{position:absolute;inset:0;pointer-events:none;z-index:3}
+.beat-note{
+ position:absolute;top:50%;width:13px;height:13px;
+ transform:translate(-50%,-50%) rotate(45deg);border-radius:2.5px;
+ background:linear-gradient(135deg,#ffe79c,#dd9418);border:1.5px solid #402805;
+ box-shadow:0 0 8px #e8a72888
+}
+.beat-note.near{width:15px;height:15px;box-shadow:0 0 13px #ffc94a}
+.beat-note.hit{width:18px;height:18px;background:#fff6d6;border-color:#ffbe2e;box-shadow:0 0 18px #ffd76a}
+.rehearsal-beat-foot{display:flex;align-items:center;justify-content:space-between;font-size:10px;color:var(--muted)}
+.stage-beat-strip{
+ display:none;position:absolute;left:10px;right:10px;bottom:8px;z-index:4;
+ align-items:center;gap:10px;padding:6px 10px;border-radius:10px;pointer-events:none;
+ background:color-mix(in srgb,var(--panel) 90%,transparent);backdrop-filter:blur(8px);
+ border:1px solid var(--hairline);box-shadow:0 6px 20px #0006
+}
+.stage-beat-strip.hidden{display:none!important}
+.stage-beat-strip.near{border-color:var(--accent-border)}
+.stage-beat-strip.hit-now{
+ border-color:var(--gold);
+ background:color-mix(in srgb,var(--gold) 26%,var(--panel));
+ box-shadow:0 0 22px color-mix(in srgb,var(--gold) 40%,transparent)
+}
+.stage-beat-strip.hit-now .rehearsal-beat-status,.stage-beat-strip.hit-now .rehearsal-beat-timer{color:#fff4c9}
+.stage-beat-meta{display:flex;flex-direction:column;min-width:74px;line-height:1.15}
+.stage-beat-meta .rehearsal-beat-status{font-size:10.5px}
+.stage-beat-meta .rehearsal-beat-timer{font-size:13px}
+.stage-beat-runway{flex:1;height:28px}
+.stage-beat-strip .beat-judge-target{width:13px;height:13px}
+.stage-beat-strip .beat-note{width:11px;height:11px}
+.stage-beat-strip .beat-note.near{width:13px;height:13px}
+.stage-beat-strip .beat-note.hit{width:15px;height:15px}
+#stageWrap.stage-fullscreen .stage-beat-strip{
+ display:flex;top:max(12px,env(safe-area-inset-top));bottom:auto;left:50%;right:auto;
+ transform:translateX(-50%);width:min(440px,calc(100% - 28px))
+}
+@media(max-width:850px){
+ .stage-beat-strip{display:flex}
+ #stageWrap:has(.stage-beat-strip:not(.hidden)) #stage{padding-bottom:50px}
+}
 @media(max-width:600px){
  .transport #tapEditToggle{font-size:11px;padding:3px 6px}
  .tap-edit-bar{padding:6px 8px}

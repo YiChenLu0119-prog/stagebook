@@ -30,11 +30,14 @@ function renderTimeline(){
   return ui`<div class="cuebar ${m?'actor-clip':'step-clip'} ${active?'active':''}" data-timeline-bar="${m?'move':'cue'}" data-cue="${esc(e.cue.id)}" ${m?`data-move="${esc(m.id)}"`:''} role="button" tabindex="0" aria-label="${esc(name)}，${fmt(span.start)}开始，持续${span.duration}秒" title="${esc(name)} · ${fmt(span.start)}–${fmt(span.end)}${rehearsal?'':tr(' · 拖动移动，拖两端调整时长')}" style="left:${span.start*pixelsPerSecond}px;width:${Math.max(14,span.duration*pixelsPerSecond)}px;background:${color}">${m||q.mode==='timed'?tr('<span class="clip-edge left-edge" data-timeline-edge="left" title="拖动调整开始时间"></span>'):''}<span class="clip-caption">${esc(m?m.notes||e.cue.title:e.cue.title)}</span><span class="clip-edge right-edge" data-timeline-edge="right" title="拖动调整结束时间"></span></div>`;
  };
  html+=tr('<div class="lane"><div class="lanename">走台步骤</div><div class="lanetrack" data-seek="true">')+events.map(e=>clip(e,null,'#8b7046')).join('')+'</div></div>';
- if(typeof choreoTimelineLaneHTML==='function')html+=choreoTimelineLaneHTML(q,pixelsPerSecond);
  const entities=activeEntities(),selection=!rehearsal&&timelineSelectedOnly?entities.filter(en=>selected.includes(en.id)):[];
  for(const en of selection.length?selection:entities){
   const isFocus=rehearsal?en.id===focusActor:selected.includes(en.id),isProp=show().props.some(p=>p.id===en.id);
-  html+=`<div class="lane${isFocus?' focus-actor':''}"><div class="lanename" data-entity="${esc(en.id)}" title="${esc(en.name)}"><span class="lane-dot${isProp?' prop':''}" style="background:${safeColor(en.color)}" aria-hidden="true"></span><span class="lane-title">${esc(en.label)} · ${esc(en.name)}</span></div><div class="lanetrack" data-seek="true">`+events.flatMap(e=>e.cue.moves.filter(m=>m.entityId===en.id).map(m=>clip(e,m,safeColor(en.color)))).join('')+'</div></div>';
+  const moveEntries=events.flatMap(e=>e.cue.moves.filter(m=>m.entityId===en.id).map(m=>({e,m,span:C.moveEvent(e,m)})));
+  const moveBars=moveEntries.map(({e,m})=>clip(e,m,safeColor(en.color))).join('');
+  const detail=typeof choreoActorLaneClips==='function'?choreoActorLaneClips(q,en.id,pixelsPerSecond,moveEntries.map(x=>x.span)):{html:'',minHeight:0};
+  const laneStyle=detail.minHeight?` style="min-height:${detail.minHeight}px"`:'';
+  html+=`<div class="lane${isFocus?' focus-actor':''}"${laneStyle}><div class="lanename" data-entity="${esc(en.id)}" title="${esc(en.name)}"><span class="lane-dot${isProp?' prop':''}" style="background:${safeColor(en.color)}" aria-hidden="true"></span><span class="lane-title">${esc(en.label)} · ${esc(en.name)}</span></div><div class="lanetrack" data-seek="true"${laneStyle}>${moveBars}${detail.html}</div></div>`;
  }
  const scrubLabel=esc(tr('拖动播放指针'));
  html+=`<div class="playhead" id="playhead"><button type="button" class="playhead-handle" data-scrub-handle role="slider" aria-label="${scrubLabel}" title="${scrubLabel}" aria-valuemin="0"></button></div></div>`;
@@ -87,14 +90,145 @@ function findTimelineSelection(bar){
  const move=bar.dataset.move?e.cue.moves.find(m=>m.id===bar.dataset.move):null;return{e,move};
 }
 $('#timelineZoom').addEventListener('input',e=>setTimelineZoom(2**Number(e.target.value)));
+let timelinePointerX=null,timelineTouchPinch=null,nativePinchState=null;
+const handledTimelineGestures=new WeakSet(),handledTouchPinches=new WeakSet();
+function timelineAnchorX(clientX,rect){
+ const raw=Number.isFinite(clientX)&&clientX>0?clientX:(Number.isFinite(timelinePointerX)?timelinePointerX:rect.left+rect.width/2);
+ return Math.max(TIMELINE_LABEL,Math.min(rect.width,raw-rect.left));
+}
+function clearTimelineGesture(){
+ if(timelineGesture?.cleanup)timelineGesture.cleanup();
+ timelineGesture=null;
+}
+function handleTimelineGestureChange(e){
+ if(!timelineGesture||(e&&handledTimelineGestures.has(e)))return;
+ if(e)handledTimelineGestures.add(e);
+ e.preventDefault?.();
+ timelineGesture.at=performance.now();
+ if(Number.isFinite(e.scale)&&e.scale>0)setTimelineZoom(timelineGesture.zoom*e.scale,timelineGesture.x);
+}
+function handleTimelineGestureEnd(e){
+ if(!timelineGesture||(e&&handledTimelineGestures.has(e)))return;
+ if(e){handledTimelineGestures.add(e);e.preventDefault?.();}
+ clearTimelineGesture();
+}
+$('#bottomPanel').addEventListener('pointermove',e=>{if(Number.isFinite(e.clientX))timelinePointerX=e.clientX;},{passive:true});
 $('#bottomPanel').addEventListener('wheel',e=>{
- if(bottomTab!=='timeline'||!(e.ctrlKey||e.metaKey))return;e.preventDefault();if(timelineGesture)return;
+ if(bottomTab!=='timeline'||!(e.ctrlKey||e.metaKey))return;e.preventDefault();
+ if(timelineGesture){
+  if(performance.now()-timelineGesture.at<1500)return;
+  clearTimelineGesture();
+ }
  const rect=$('#bottomContent').getBoundingClientRect(),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?rect.width:1);
+ if(!delta)return;
  setTimelineZoom(timelineZoom*Math.exp(-Math.max(-100,Math.min(100,delta))*.008),Math.max(TIMELINE_LABEL,Math.min(rect.width,e.clientX-rect.left)));
 },{passive:false});
-$('#bottomPanel').addEventListener('gesturestart',e=>{if(bottomTab!=='timeline')return;e.preventDefault();const rect=$('#bottomContent').getBoundingClientRect();timelineGesture={zoom:timelineZoom,x:Number.isFinite(e.clientX)?Math.max(TIMELINE_LABEL,Math.min(rect.width,e.clientX-rect.left)):rect.width/2};},{passive:false});
-$('#bottomPanel').addEventListener('gesturechange',e=>{if(!timelineGesture)return;e.preventDefault();if(Number.isFinite(e.scale)&&e.scale>0)setTimelineZoom(timelineGesture.zoom*e.scale,timelineGesture.x);},{passive:false});
-$('#bottomPanel').addEventListener('gestureend',e=>{if(timelineGesture)e.preventDefault();timelineGesture=null;},{passive:false});
+$('#bottomPanel').addEventListener('gesturestart',e=>{
+ if(bottomTab!=='timeline')return;e.preventDefault();
+ clearTimelineGesture();
+ const rect=$('#bottomContent').getBoundingClientRect(),target=e.target;
+ const anchor=Number.isFinite(e.clientX)&&(e.clientX>0||!Number.isFinite(timelinePointerX))?Math.max(TIMELINE_LABEL,Math.min(rect.width,e.clientX-rect.left)):timelineAnchorX(e.clientX,rect);
+ let cleanup=null;
+ // WebKit dispatches gesturechange/gestureend to the gesturestart target;
+ // rebuilding innerHTML during renderTimeline() detaches child targets so events stop bubbling!
+ // Attach temporary listeners directly on the original target so pinch stays smooth across rebuilds.
+ if(target&&target!==$('#bottomPanel')&&typeof target.addEventListener==='function'){
+  target.addEventListener('gesturechange',handleTimelineGestureChange,{passive:false});
+  target.addEventListener('gestureend',handleTimelineGestureEnd,{passive:false});
+  target.addEventListener('gesturecancel',handleTimelineGestureEnd,{passive:false});
+  cleanup=()=>{
+   target.removeEventListener('gesturechange',handleTimelineGestureChange);
+   target.removeEventListener('gestureend',handleTimelineGestureEnd);
+   target.removeEventListener('gesturecancel',handleTimelineGestureEnd);
+  };
+ }
+ timelineGesture={zoom:timelineZoom,x:anchor,at:performance.now(),cleanup};
+},{passive:false});
+$('#bottomPanel').addEventListener('gesturechange',handleTimelineGestureChange,{passive:false});
+$('#bottomPanel').addEventListener('gestureend',handleTimelineGestureEnd,{passive:false});
+$('#bottomPanel').addEventListener('gesturecancel',handleTimelineGestureEnd,{passive:false});
+window.addEventListener?.('gestureend',handleTimelineGestureEnd,{passive:false});
+window.addEventListener?.('gesturecancel',handleTimelineGestureEnd,{passive:false});
+window.addEventListener?.('blur',()=>{clearTimelineGesture();nativePinchState=null;});
+function clearTouchPinch(){
+ if(timelineTouchPinch?.cleanup)timelineTouchPinch.cleanup();
+ timelineTouchPinch=null;
+}
+function handleTouchPinchMove(e){
+ if(!timelineTouchPinch||!e||handledTouchPinches.has(e)||!e.touches||e.touches.length<2)return;
+ handledTouchPinches.add(e);
+ e.preventDefault?.();
+ const [t1,t2]=e.touches,dist=Math.hypot(t2.clientX-t1.clientX,t2.clientY-t1.clientY);
+ if(dist>4&&timelineTouchPinch.dist>4){
+  const rect=$('#bottomContent').getBoundingClientRect();
+  const midX=(t1.clientX+t2.clientX)/2;
+  setTimelineZoom(timelineTouchPinch.zoom*(dist/timelineTouchPinch.dist),Math.max(TIMELINE_LABEL,Math.min(rect.width,midX-rect.left)));
+ }
+}
+function handleTouchPinchEnd(e){
+ if(!timelineTouchPinch)return;
+ if(!e?.touches||e.touches.length<2)clearTouchPinch();
+}
+$('#bottomPanel').addEventListener('touchstart',e=>{
+ if(bottomTab!=='timeline'||!e.touches||e.touches.length!==2)return;
+ clearTouchPinch();
+ const [t1,t2]=e.touches,dist=Math.hypot(t2.clientX-t1.clientX,t2.clientY-t1.clientY);
+ if(dist<=4)return;
+ const target=e.target;
+ let cleanup=null;
+ if(target&&target!==$('#bottomPanel')&&typeof target.addEventListener==='function'){
+  target.addEventListener('touchmove',handleTouchPinchMove,{passive:false});
+  target.addEventListener('touchend',handleTouchPinchEnd,{passive:true});
+  target.addEventListener('touchcancel',handleTouchPinchEnd,{passive:true});
+  cleanup=()=>{
+   target.removeEventListener('touchmove',handleTouchPinchMove);
+   target.removeEventListener('touchend',handleTouchPinchEnd);
+   target.removeEventListener('touchcancel',handleTouchPinchEnd);
+  };
+ }
+ timelineTouchPinch={zoom:timelineZoom,dist,cleanup};
+},{passive:true});
+$('#bottomPanel').addEventListener('touchmove',handleTouchPinchMove,{passive:false});
+$('#bottomPanel').addEventListener('touchend',handleTouchPinchEnd,{passive:true});
+$('#bottomPanel').addEventListener('touchcancel',handleTouchPinchEnd,{passive:true});
+window.__stagebookTrackpadPinch=(phase,magnification,clientX,clientY)=>{
+ if(!Number.isFinite(magnification))return false;
+ const now=performance.now();
+ if(phase==='ended'||phase==='cancelled'){nativePinchState=null;return true;}
+ if(phase==='began'||!nativePinchState||now-nativePinchState.at>1500){
+  const hit=el=>{if(!el)return false;const r=el.getBoundingClientRect(),right=r.right??(r.left+r.width),bottom=r.bottom??(r.top+r.height);return r.width>0&&r.height>0&&clientX>=r.left&&clientX<=right&&clientY>=r.top&&clientY<=bottom;};
+  if(bottomTab==='timeline'&&hit($('#bottomPanel'))){
+   nativePinchState={kind:'timeline',at:now};
+  }else if(typeof reminderOpen!=='undefined'&&reminderOpen&&hit($('#reminderRail'))){
+   nativePinchState={kind:'reminder',at:now};
+  }else if(hit($('#stageWrap'))){
+   nativePinchState={kind:'stage',at:now};
+  }else{
+   nativePinchState=null;
+   return false;
+  }
+ }
+ nativePinchState.at=now;
+ if(Math.abs(magnification)<1e-5)return true;
+ const factor=Math.exp(Math.max(-.8,Math.min(.8,magnification))*1.6);
+ if(nativePinchState.kind==='timeline'&&bottomTab==='timeline'){
+  const rect=$('#bottomContent').getBoundingClientRect();
+  const anchor=Math.max(TIMELINE_LABEL,Math.min(rect.width,clientX-rect.left));
+  setTimelineZoom(timelineZoom*factor,anchor);
+  return true;
+ }
+ if(nativePinchState.kind==='reminder'&&typeof setReminderRailZoom==='function'){
+  const rect=$('#reminderRail').getBoundingClientRect();
+  setReminderRailZoom(reminderRailZoom*factor,Math.max(0,Math.min(rect.width,clientX-rect.left)));
+  return true;
+ }
+ if(nativePinchState.kind==='stage'&&typeof renderStage==='function'){
+  zoom=Math.max(.5,Math.min(3,zoom*factor));
+  renderStage();
+  return true;
+ }
+ return false;
+};
 function timelineScrubTime(clientX,offset=0){
  const viewport=$('#bottomContent'),rect=viewport.getBoundingClientRect(),metrics=timelineMetrics();
  const x=Math.min(rect.right,Math.max(rect.left,clientX));

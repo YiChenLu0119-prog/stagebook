@@ -12,6 +12,18 @@ const run=(h,s)=>vm.runInContext(s,h.ctx),q=h=>h.api.state().lib.shows[0].songs[
  h=createApp();const saved=JSON.stringify(h.api.state().lib),selected=h.api.state().selectedCue;const under=x=>(h.$('#bottomContent').scrollLeft+x-120)/h.api.timelineMetrics().pixelsPerSecond,at=under(400),events=h.$('#bottomPanel').listeners;
  let prevented=0;const event={clientX:400,deltaY:-40,deltaMode:0,ctrlKey:true,preventDefault(){prevented++;}};events.wheel[0](event);assert(h.api.state().zoom>1);assert(Math.abs(under(400)-at)<1e-8);const zoom=h.api.state().zoom;events.wheel[0]({...event,ctrlKey:false,deltaX:40});assert.equal(h.api.state().zoom,zoom,'Plain two-finger scrolling is not zoom');
  events.gesturestart[0]({...event,scale:1});events.gesturechange[0]({...event,scale:1.5});assert(Math.abs(h.api.state().zoom-zoom*1.5)<1e-8);assert(Math.abs(under(400)-at)<1e-8);events.wheel[0](event);assert(Math.abs(h.api.state().zoom-zoom*1.5)<1e-8,'A WebKit gesture does not also apply a wheel zoom');events.gestureend[0](event);assert.equal(JSON.stringify(h.api.state().lib),saved);assert.equal(h.api.state().selectedCue,selected);assert(prevented>=4);
+ // Detached-target WebKit pinch (simulates innerHTML rebuild detaching gesturestart target) + native macOS trackpad magnify bridge
+ const childTarget=new h.Node('detached-track');const zBeforeDetached=h.api.state().zoom;
+ events.gesturestart[0]({...event,target:childTarget,scale:1});
+ childTarget.listeners.gesturechange[0]({...event,target:childTarget,scale:1.25});
+ assert(Math.abs(h.api.state().zoom-zBeforeDetached*1.25)<1e-8,'Detached WebKit gesture target keeps zooming across DOM rebuilds');
+ childTarget.listeners.gestureend[0]({...event,target:childTarget});
+ assert.equal(childTarget.listeners.gesturechange.length,0,'Detached gesture target listeners clean up on gestureend');
+ const zBeforeNative=h.api.state().zoom,atNative=under(360);
+ assert.equal(run(h,'window.__stagebookTrackpadPinch("began", 0.25, 360, 20)'),true,'Native macOS trackpad pinch targets timeline');
+ assert(h.api.state().zoom>zBeforeNative,'Native macOS trackpad pinch zooms timeline in');
+ assert(Math.abs(under(360)-atNative)<1e-6,'Native macOS trackpad pinch anchors zoom under pointer');
+ assert.equal(run(h,'window.__stagebookTrackpadPinch("ended", 0, 360, 20)'),true);
  await h.api.action('library');h.$('#newShow').onclick();h.$('#newName').value='From scratch';await h.$('#nameForm').onsubmit({preventDefault(){}});assert.equal(run(h,'show().title'),'From scratch');assert.equal(run(h,'show().actors.length'),0);assert.equal(run(h,'song().cues.length'),0);
  h=createApp();const unchanged=JSON.stringify(h.api.state().lib);let pending=h.api.action('delete-entity');await new Promise(resolve=>setImmediate(resolve));assert(h.$('#dialog').open);h.$('#confirmCancel').onclick();await pending;assert.equal(JSON.stringify(h.api.state().lib),unchanged,'Cancel leaves the production intact');pending=h.api.action('delete-entity');await new Promise(resolve=>setImmediate(resolve));for(const fn of [...h.$('#dialog').listeners.cancel])fn({preventDefault(){}});await pending;assert.equal(JSON.stringify(h.api.state().lib),unchanged,'Escape cancels the in-app confirmation');pending=h.api.action('delete-entity');await new Promise(resolve=>setImmediate(resolve));h.$('#confirmContinue').onclick();await pending;assert.equal(h.api.state().lib.shows[0].actors.length,1);h.api.undo();assert.equal(h.api.state().lib.shows[0].actors.length,2);
  h.api.setInterfaceLanguage('en');assert.equal(run(h,"tr('＋ 添加动作')"),'+ Add step');assert.equal(run(h,"tr('本步动作备注')"),'Movement note');
