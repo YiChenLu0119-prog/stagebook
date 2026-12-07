@@ -125,7 +125,7 @@ function renderSongVideo(){
   if(record){
    const source={record,key:keyPath()+record.file,ready:false,failed:false,url:null,direct:false};
    songVideoSource=source;
-   const direct=packagedSongVideoURL(source.key);
+   const direct=packagedSongVideoURL(source.key)||(typeof StagebookTeam!=='undefined'?StagebookTeam.remoteAssetURL?.(source.key):null);
    if(direct){source.direct=true;songVideoPlayer.src=direct;}else loadSongVideoBlob(source);
   }
  }

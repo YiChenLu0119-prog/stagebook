@@ -165,6 +165,12 @@
    case 'storage-manager':
     if(typeof StagebookStorage!=='undefined')await StagebookStorage.storageManagerDialog();
     break;
+   case 'team-sync':
+    if(typeof StagebookTeam!=='undefined')await StagebookTeam.teamSyncDialog();
+    break;
+   case 'lan-status':
+    if(typeof StagebookTeam!=='undefined')StagebookTeam.onHostStatusEvent?.(cmd.status);
+    break;
    case 'open-app-storage':
     if(typeof StagebookStorage!=='undefined'){
      if(dirty&&!await confirmAction(tr('当前有未保存修改，切回应用储存会替换当前工作区。继续？')))return;

@@ -5,6 +5,10 @@
 /desktop/electron/out/
 /desktop/electron/dist/
 /desktop/electron/app-web/
+/mobile/www/
+/mobile/ios/
+/mobile/android/
+/mobile/node_modules/
 *.zip
 *.dmg
 *.app/

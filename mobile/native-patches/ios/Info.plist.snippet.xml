@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Stagebook iOS Info.plist patch snippet.
+  Merge the <key>/<value> pairs inside the root <dict> of ios/App/App/Info.plist
+  after running `npx cap add ios`.
+-->
+<plist version="1.0">
+<dict>
+  <!-- Continue rehearsal MP3 / vocal practice playback when locked or silent switch is on -->
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>audio</string>
+  </array>
+
+  <!-- Prompt explanation for connecting to a director's LAN rehearsal sync room -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Stagebook connects to your director's computer over local Wi-Fi to synchronize blocking, cues, and rehearsal notes during rehearsal.</string>
+
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_http._tcp</string>
+    <string>_stagebook._tcp</string>
+  </array>
+
+  <!-- Permit HTTP only on local LAN rehearsal networks while keeping HTTPS required on the public internet -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+
+  <!-- Expose Documents/StagebookLibrary in the iOS / iPadOS Files app -->
+  <key>UIFileSharingEnabled</key>
+  <true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key>
+  <true/>
+
+  <!-- Accept .zip Stagebook production packages from AirDrop, WeChat, Mail, and Files -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Stagebook Production Package</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.zip-archive</string>
+      </array>
+    </dict>
+  </array>
+
+  <!-- Custom stagebook:// deep link scheme for rehearsal room & production links -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>CFBundleURLName</key>
+      <string>com.stagebook.app</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>stagebook</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>

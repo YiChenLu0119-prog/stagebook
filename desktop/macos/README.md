@@ -25,6 +25,7 @@ Pass `--no-dmg` to skip disk-image creation, or `--skip-web-build` to reuse an e
 ## Features
 
 - **Managed App Storage & Storage Manager (`⌥⌘L`)**: automatically stores productions, audio, rehearsal videos, and timestamped backups in `~/Library/Application Support/Stagebook/Library/` (standard `stagebook-library` v1 layout), with in-app disk usage breakdown, custom location migration (e.g. to iCloud Drive / Dropbox), backup pruning, orphan asset cleanup, ZIP merge import, and **Reveal App Storage in Finder**
+- **Team Sync & LAN Rehearsal Room (`⌥⌘T`)**: built-in `Network.framework` HTTP + Range-streaming + SSE server lets phones, iPads, and lighting desks on the same rehearsal Wi-Fi scan a QR code to pull the latest production, stream MP3/MP4 directly, and follow the director's playhead in real time; also includes native Git / GitHub repository sync for async team edits
 - **Native project folder open & save** via `NSOpenPanel` and the shared `window.StagebookDesktop` bridge (`src/desktop-bridge.js`)
 - **Native ZIP / cast share export** via `NSSavePanel` with atomic writes
 - **Open Recent** submenu and **Reveal Production Folder in Finder**

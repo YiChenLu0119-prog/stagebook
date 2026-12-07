@@ -508,6 +508,22 @@ dialog{border-radius:13px;box-shadow:0 24px 72px #000b}
 .feature-locate:hover{border-color:var(--accent-border);color:var(--gold)}
 .shortcut-table td{padding:8px 10px;border-color:var(--hairline)}
 .toast{border-radius:9px;border-color:var(--accent-border);background:var(--raised);box-shadow:0 12px 32px #0008;padding:10px 16px}
+#teamSyncBar.team-sync-bar{
+ position:fixed;right:14px;bottom:14px;z-index:44;max-width:min(680px,calc(100vw - 28px));
+ border-radius:11px;border:1px solid var(--accent-border);padding:8px 12px;
+ background:color-mix(in srgb,var(--surface) 94%,var(--gold) 6%);
+ box-shadow:0 14px 38px #000a;backdrop-filter:blur(10px)
+}
+#teamSyncBar.team-sync-bar button:not(.gold),.team-card button:not(.gold){
+ border:1px solid var(--hairline);background:var(--surface);border-radius:7px;padding:5px 10px
+}
+#teamSyncBar.team-sync-bar button.danger,.team-card button.danger{
+ border-color:color-mix(in srgb,var(--danger) 45%,var(--hairline));color:var(--danger)
+}
+body:has(#teamSyncBar:not(.hidden)) .toast{bottom:86px}
+@media(max-width:600px){
+ #teamSyncBar.team-sync-bar{left:8px;right:8px;bottom:8px;max-width:none;padding:7px 10px}
+}
 .storage-manager{display:grid;gap:14px}
 .storage-location-card{
  display:grid;gap:8px;padding:12px 14px;border-radius:10px;

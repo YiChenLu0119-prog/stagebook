@@ -29,6 +29,16 @@ contextBridge.exposeInMainWorld('StagebookDesktop', Object.freeze({
   changeStorageLocation: () => ipcRenderer.invoke('stagebook:changeStorageLocation'),
   resetStorageLocation: () => ipcRenderer.invoke('stagebook:resetStorageLocation'),
   revealStorage: () => ipcRenderer.invoke('stagebook:revealStorage'),
+  lanStartRoom: (payload) => ipcRenderer.invoke('stagebook:lanStartRoom', payload || {}),
+  lanStopRoom: () => ipcRenderer.invoke('stagebook:lanStopRoom'),
+  lanGetStatus: () => ipcRenderer.invoke('stagebook:lanGetStatus'),
+  lanUpdateLibrary: (payload) => ipcRenderer.invoke('stagebook:lanUpdateLibrary', payload || {}),
+  lanStageAsset: (relPath, base64) => ipcRenderer.invoke('stagebook:lanStageAsset', relPath, base64),
+  lanBroadcastState: (state) => ipcRenderer.invoke('stagebook:lanBroadcastState', state || {}),
+  gitSyncStatus: () => ipcRenderer.invoke('stagebook:gitSyncStatus'),
+  gitSyncInit: (opts) => ipcRenderer.invoke('stagebook:gitSyncInit', opts || {}),
+  gitSyncPull: () => ipcRenderer.invoke('stagebook:gitSyncPull'),
+  gitSyncPush: (opts) => ipcRenderer.invoke('stagebook:gitSyncPush', opts || {}),
   setDirtyState: (state) => { ipcRenderer.send('stagebook:setDirtyState', state || {}); },
   onCommand: (fn) => { if (typeof fn === 'function') commandListeners.add(fn); }
 }));

@@ -173,6 +173,7 @@ def main():
         "-framework", "Cocoa",
         "-framework", "WebKit",
         "-framework", "UniformTypeIdentifiers",
+        "-framework", "Network",
         str(HERE / "StagebookMac.swift"),
         "-o", str(binary),
     ])
@@ -197,6 +198,7 @@ def main():
         "LSApplicationCategoryType": "public.app-category.productivity",
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
+        "NSLocalNetworkUsageDescription": "Stagebook uses the local Wi-Fi network to host a rehearsal room and sync blocking, lyrics, and audio directly with cast and crew devices.",
         "NSHumanReadableCopyright": "Stagebook — GPL-3.0-only",
         "CFBundleDocumentTypes": [
             {

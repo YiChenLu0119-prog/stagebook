@@ -1,6 +1,8 @@
 import Cocoa
 import WebKit
 import UniformTypeIdentifiers
+import Network
+import Darwin
 
 // MARK: - Path & File Registry
 
@@ -472,6 +474,926 @@ final class StagebookSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 }
 
+// MARK: - Native LAN Rehearsal Room Server (Network.framework HTTP + Range + SSE)
+
+final class MacLanRoomServer {
+    private struct SSEClient {
+        let id: String
+        var name: String
+        var role: String
+        let connectedAt: Int64
+        let connection: NWConnection
+    }
+
+    private let registry: DesktopFileRegistry
+    private let resourceRoot: URL
+    private let appVersion: String
+    private let queue = DispatchQueue(label: "io.stagebook.lanroom")
+
+    private var listener: NWListener?
+    private var running = false
+    private var port: UInt16 = 0
+    private var token = ""
+    private var rev = 1
+    private var libraryJson = "{}"
+    private var showTitle = ""
+    private var songTitle = ""
+    private var showId = ""
+    private var songId = ""
+    private var activeDirId: String?
+    private var followEnabled = true
+    private var playbackState: [String: Any] = [
+        "rev": 1, "showId": "", "songId": "", "time": 0.0,
+        "playing": false, "rate": 1.0, "mode": "edit", "followEnabled": true, "sentAt": 0
+    ]
+    private var stagedAssets: [String: Data] = [:]
+    private var stagedTotalBytes = 0
+    private let maxStagedBytes = 150 * 1024 * 1024
+    private var sseClients: [String: SSEClient] = [:]
+    private var pingTimer: DispatchSourceTimer?
+
+    var onStatusChange: (([String: Any]) -> Void)?
+
+    private static let allowedMediaMimes: [String: String] = [
+        "mp3": "audio/mpeg", "m4a": "audio/mp4", "wav": "audio/wav",
+        "ogg": "audio/ogg", "aac": "audio/aac",
+        "mp4": "video/mp4", "webm": "video/webm", "mov": "video/quicktime",
+        "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"
+    ]
+
+    init(registry: DesktopFileRegistry, resourceRoot: URL, appVersion: String) {
+        self.registry = registry
+        self.resourceRoot = resourceRoot.resolvingSymlinksInPath().standardizedFileURL
+        self.appVersion = appVersion
+    }
+
+    private func constantTimeEquals(_ a: String, _ b: String) -> Bool {
+        let ab = Array(a.utf8)
+        let bb = Array(b.utf8)
+        guard ab.count == bb.count, !ab.isEmpty else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<ab.count { diff |= ab[i] ^ bb[i] }
+        return diff == 0
+    }
+
+    private func enumerateLanIPs() -> [(name: String, address: String)] {
+        var result: [(name: String, address: String)] = []
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else {
+            return [("loopback", "127.0.0.1")]
+        }
+        defer { freeifaddrs(ifaddr) }
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = ptr {
+            let flags = Int32(current.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            if isUp && !isLoopback, let addr = current.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) {
+                var hostBuf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &hostBuf, socklen_t(hostBuf.count), nil, 0, NI_NUMERICHOST) == 0 {
+                    let ip = String(cString: hostBuf)
+                    let name = String(cString: current.pointee.ifa_name)
+                    if !ip.hasPrefix("169.254.") {
+                        result.append((name: name, address: ip))
+                    }
+                }
+            }
+            ptr = current.pointee.ifa_next
+        }
+        result.sort { lhs, rhs in
+            let lPri = lhs.name == "en0" ? 0 : (lhs.name.hasPrefix("en") ? 1 : 2)
+            let rPri = rhs.name == "en0" ? 0 : (rhs.name.hasPrefix("en") ? 1 : 2)
+            if lPri != rPri { return lPri < rPri }
+            return lhs.name < rhs.name
+        }
+        if result.isEmpty {
+            result.append((name: "loopback", address: "127.0.0.1"))
+        }
+        return result
+    }
+
+    private func publicClientsLocked() -> [[String: Any]] {
+        sseClients.values.sorted { $0.connectedAt < $1.connectedAt }.map { c in
+            ["id": c.id, "name": c.name, "role": c.role, "connectedAt": c.connectedAt] as [String: Any]
+        }
+    }
+
+    private func statusLocked() -> [String: Any] {
+        let ips = enumerateLanIPs()
+        let interfaces: [[String: Any]] = running ? ips.map { item in
+            let url = "http://\(item.address):\(port)/?room=\(token)"
+            return ["name": item.name, "address": item.address, "url": url] as [String: Any]
+        } : []
+        let urls = interfaces.compactMap { $0["url"] as? String }
+        return [
+            "running": running,
+            "port": Int(port),
+            "token": running ? token : "",
+            "rev": rev,
+            "interfaces": interfaces,
+            "urls": urls,
+            "primaryUrl": urls.first ?? "",
+            "followEnabled": followEnabled,
+            "showTitle": showTitle,
+            "songTitle": songTitle,
+            "showId": showId,
+            "songId": songId,
+            "clients": publicClientsLocked()
+        ] as [String: Any]
+    }
+
+    func getStatus(completion: @escaping ([String: Any]) -> Void) {
+        queue.async {
+            let st = self.statusLocked()
+            DispatchQueue.main.async { completion(st) }
+        }
+    }
+
+    private func notifyStatusLocked() {
+        let st = statusLocked()
+        if let cb = onStatusChange {
+            DispatchQueue.main.async { cb(st) }
+        }
+    }
+
+    func startRoom(payload: [String: Any], completion: @escaping ([String: Any]?, String?) -> Void) {
+        queue.async {
+            self.applyRoomPayloadLocked(payload, incrementRev: false)
+            if self.running {
+                let st = self.statusLocked()
+                self.notifyStatusLocked()
+                DispatchQueue.main.async { completion(st, nil) }
+                return
+            }
+            self.token = String(Int.random(in: 1000...9999))
+            self.rev = 1
+            let requestedPort: UInt16
+            if let num = payload["port"] as? NSNumber {
+                requestedPort = UInt16(max(0, min(65535, num.intValue)))
+            } else {
+                requestedPort = 47821
+            }
+            self.startListenerLocked(preferredPort: requestedPort, allowFallback: requestedPort != 0, completion: completion)
+        }
+    }
+
+    private func applyRoomPayloadLocked(_ payload: [String: Any], incrementRev: Bool) {
+        if let libStr = payload["libraryJson"] as? String, !libStr.isEmpty {
+            libraryJson = libStr
+        }
+        if let v = payload["showTitle"] as? String { showTitle = v }
+        if let v = payload["songTitle"] as? String { songTitle = v }
+        if let v = payload["showId"] as? String { showId = v }
+        if let v = payload["songId"] as? String { songId = v }
+        if let v = payload["activeDirId"] as? String, !v.isEmpty { activeDirId = v }
+        if let v = payload["followEnabled"] as? Bool { followEnabled = v }
+        if incrementRev { rev += 1 }
+        playbackState["rev"] = rev
+        playbackState["showId"] = showId
+        playbackState["songId"] = songId
+        playbackState["followEnabled"] = followEnabled
+        playbackState["sentAt"] = Int64(Date().timeIntervalSince1970 * 1000)
+    }
+
+    private func startListenerLocked(preferredPort: UInt16, allowFallback: Bool, completion: @escaping ([String: Any]?, String?) -> Void) {
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        let nwPort: NWEndpoint.Port? = preferredPort > 0 ? NWEndpoint.Port(rawValue: preferredPort) : nil
+        let newListener: NWListener
+        do {
+            if let p = nwPort {
+                newListener = try NWListener(using: params, on: p)
+            } else {
+                newListener = try NWListener(using: params)
+            }
+        } catch {
+            if allowFallback {
+                startListenerLocked(preferredPort: 0, allowFallback: false, completion: completion)
+            } else {
+                DispatchQueue.main.async { completion(nil, error.localizedDescription) }
+            }
+            return
+        }
+
+        var settled = false
+        newListener.stateUpdateHandler = { [weak self] state in
+            guard let self = self else { return }
+            switch state {
+            case .ready:
+                guard !settled else { return }
+                settled = true
+                self.listener = newListener
+                self.running = true
+                self.port = newListener.port?.rawValue ?? preferredPort
+                self.startPingTimerLocked()
+                let st = self.statusLocked()
+                self.notifyStatusLocked()
+                DispatchQueue.main.async { completion(st, nil) }
+            case .failed(let err):
+                newListener.cancel()
+                if !settled {
+                    settled = true
+                    if allowFallback {
+                        self.startListenerLocked(preferredPort: 0, allowFallback: false, completion: completion)
+                    } else {
+                        DispatchQueue.main.async { completion(nil, err.localizedDescription) }
+                    }
+                }
+            default:
+                break
+            }
+        }
+        newListener.newConnectionHandler = { [weak self] conn in
+            self?.handleConnectionLocked(conn)
+        }
+        newListener.start(queue: queue)
+    }
+
+    private func startPingTimerLocked() {
+        pingTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 15, repeating: 15)
+        timer.setEventHandler { [weak self] in
+            self?.sendRawToAllSSELocked(": ping\n\n")
+        }
+        timer.resume()
+        pingTimer = timer
+    }
+
+    func stopRoom(completion: @escaping ([String: Any]) -> Void) {
+        queue.async {
+            self.stopRoomLocked()
+            let st = self.statusLocked()
+            DispatchQueue.main.async { completion(st) }
+        }
+    }
+
+    func stopRoomSync() {
+        queue.sync {
+            self.stopRoomLocked()
+        }
+    }
+
+    private func stopRoomLocked() {
+        pingTimer?.cancel()
+        pingTimer = nil
+        broadcastSSELocked(event: "closed", payload: ["reason": "host-stopped"])
+        for (_, client) in sseClients {
+            client.connection.cancel()
+        }
+        sseClients.removeAll()
+        listener?.cancel()
+        listener = nil
+        running = false
+        port = 0
+        stagedAssets.removeAll()
+        stagedTotalBytes = 0
+        notifyStatusLocked()
+    }
+
+    func updateLibrary(payload: [String: Any], completion: @escaping ([String: Any]) -> Void) {
+        queue.async {
+            self.applyRoomPayloadLocked(payload, incrementRev: true)
+            let summary = payload["summary"] as? String ?? ""
+            let eventPayload: [String: Any] = [
+                "rev": self.rev,
+                "updatedAt": Int64(Date().timeIntervalSince1970 * 1000),
+                "showTitle": self.showTitle,
+                "songTitle": self.songTitle,
+                "summary": summary
+            ]
+            self.broadcastSSELocked(event: "library", payload: eventPayload)
+            let st = self.statusLocked()
+            self.notifyStatusLocked()
+            DispatchQueue.main.async { completion(st) }
+        }
+    }
+
+    func stageAsset(relPath: String, base64: String, completion: @escaping ([String: Any]?, String?) -> Void) {
+        queue.async {
+            guard self.isSafeMediaRelPath(relPath) else {
+                DispatchQueue.main.async { completion(nil, "Invalid media path") }
+                return
+            }
+            guard let data = Data(base64Encoded: base64) else {
+                DispatchQueue.main.async { completion(nil, "Invalid base64 payload") }
+                return
+            }
+            let existing = self.stagedAssets[relPath]?.count ?? 0
+            if self.stagedTotalBytes - existing + data.count > self.maxStagedBytes {
+                DispatchQueue.main.async { completion(nil, "Staged media memory limit exceeded") }
+                return
+            }
+            self.stagedTotalBytes = self.stagedTotalBytes - existing + data.count
+            self.stagedAssets[relPath] = data
+            DispatchQueue.main.async { completion(["ok": true, "bytes": data.count] as [String: Any], nil) }
+        }
+    }
+
+    func broadcastState(payload: [String: Any], completion: @escaping ([String: Any]) -> Void) {
+        queue.async {
+            if let v = payload["showId"] as? String { self.playbackState["showId"] = v; self.showId = v }
+            if let v = payload["songId"] as? String { self.playbackState["songId"] = v; self.songId = v }
+            if let v = payload["time"] as? NSNumber { self.playbackState["time"] = v.doubleValue }
+            if let v = payload["playing"] as? Bool { self.playbackState["playing"] = v }
+            if let v = payload["rate"] as? NSNumber { self.playbackState["rate"] = v.doubleValue }
+            if let v = payload["mode"] as? String { self.playbackState["mode"] = v }
+            if let v = payload["followEnabled"] as? Bool {
+                self.followEnabled = v
+                self.playbackState["followEnabled"] = v
+            }
+            self.playbackState["rev"] = self.rev
+            self.playbackState["sentAt"] = Int64(Date().timeIntervalSince1970 * 1000)
+            self.broadcastSSELocked(event: "state", payload: self.playbackState)
+            let snap = self.playbackState
+            DispatchQueue.main.async { completion(snap) }
+        }
+    }
+
+    private func isSafeMediaRelPath(_ relPath: String) -> Bool {
+        if !relPath.hasPrefix("shows/") || relPath.contains("\\") || relPath.contains("\0") { return false }
+        let parts = relPath.split(separator: "/", omittingEmptySubsequences: false)
+        for p in parts {
+            if p.isEmpty || p == "." || p == ".." { return false }
+        }
+        let ext = URL(fileURLWithPath: relPath).pathExtension.lowercased()
+        return Self.allowedMediaMimes[ext] != nil
+    }
+
+    private func handleConnectionLocked(_ conn: NWConnection) {
+        conn.start(queue: queue)
+        receiveHTTPRequestLocked(conn, buffer: Data())
+    }
+
+    private func receiveHTTPRequestLocked(_ conn: NWConnection, buffer: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] content, _, isComplete, error in
+            guard let self = self else { return }
+            if error != nil {
+                conn.cancel()
+                return
+            }
+            var nextBuf = buffer
+            if let chunk = content { nextBuf.append(chunk) }
+            if nextBuf.count > 65536 {
+                self.sendHTTPResponseLocked(conn, status: "413 Payload Too Large", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"Request too large\"}".utf8))
+                return
+            }
+            let sep = Data("\r\n\r\n".utf8)
+            if let headerRange = nextBuf.range(of: sep) {
+                let headerData = nextBuf.subdata(in: 0..<headerRange.lowerBound)
+                let bodyStart = headerRange.upperBound
+                let headerText = String(data: headerData, encoding: .utf8) ?? ""
+                let lines = headerText.components(separatedBy: "\r\n")
+                var contentLength = 0
+                for line in lines.dropFirst() {
+                    if let idx = line.firstIndex(of: ":") {
+                        let k = line[..<idx].trimmingCharacters(in: .whitespaces).lowercased()
+                        if k == "content-length" {
+                            contentLength = Int(line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)) ?? 0
+                        }
+                    }
+                }
+                if nextBuf.count - bodyStart >= contentLength || isComplete {
+                    let bodyData = nextBuf.subdata(in: bodyStart..<min(nextBuf.count, bodyStart + contentLength))
+                    self.routeHTTPRequestLocked(conn, headerLines: lines, body: bodyData)
+                    return
+                }
+            }
+            if isComplete {
+                conn.cancel()
+            } else {
+                self.receiveHTTPRequestLocked(conn, buffer: nextBuf)
+            }
+        }
+    }
+
+    private func routeHTTPRequestLocked(_ conn: NWConnection, headerLines: [String], body: Data) {
+        guard let reqLine = headerLines.first else { conn.cancel(); return }
+        let parts = reqLine.split(separator: " ", maxSplits: 2)
+        guard parts.count >= 2 else { conn.cancel(); return }
+        let method = String(parts[0]).uppercased()
+        let rawTarget = String(parts[1])
+
+        var headers: [String: String] = [:]
+        for line in headerLines.dropFirst() {
+            if let idx = line.firstIndex(of: ":") {
+                let k = line[..<idx].trimmingCharacters(in: .whitespaces).lowercased()
+                let v = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+                headers[k] = v
+            }
+        }
+
+        if method == "OPTIONS" {
+            sendHTTPResponseLocked(conn, status: "204 No Content", contentType: "text/plain", body: Data())
+            return
+        }
+
+        let comps = URLComponents(string: "http://localhost" + rawTarget)
+        let path = comps?.path ?? "/"
+        var query: [String: String] = [:]
+        for item in comps?.queryItems ?? [] {
+            query[item.name] = item.value ?? ""
+        }
+
+        // Public HTML entry
+        if (method == "GET" || method == "HEAD") && (path == "/" || path == "/Stagebook.html") {
+            let htmlURL = resourceRoot.appendingPathComponent("Stagebook.html")
+            if let data = try? Data(contentsOf: htmlURL) {
+                sendHTTPResponseLocked(conn, status: "200 OK", contentType: "text/html; charset=utf-8", body: method == "HEAD" ? Data() : data, extraHeaders: ["Content-Length": "\(data.count)"])
+            } else {
+                sendJSONLocked(conn, status: "404 Not Found", object: ["ok": false, "error": "Stagebook.html not found"])
+            }
+            return
+        }
+
+        // Authenticated /api/* routes
+        let suppliedToken = headers["x-stagebook-token"] ?? query["token"] ?? ""
+        guard constantTimeEquals(suppliedToken, token) else {
+            sendJSONLocked(conn, status: "401 Unauthorized", object: ["ok": false, "error": "Invalid room code"])
+            return
+        }
+
+        if method == "GET" && path == "/api/info" {
+            let info: [String: Any] = [
+                "ok": true,
+                "version": appVersion,
+                "platform": "macos-native",
+                "rev": rev,
+                "showTitle": showTitle,
+                "songTitle": songTitle,
+                "showId": showId,
+                "songId": songId,
+                "followEnabled": followEnabled,
+                "state": playbackState,
+                "clients": publicClientsLocked()
+            ]
+            sendJSONLocked(conn, status: "200 OK", object: info)
+            return
+        }
+
+        if method == "GET" && path == "/api/library" {
+            let data = Data(libraryJson.utf8)
+            sendHTTPResponseLocked(conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: data, extraHeaders: ["X-Stagebook-Rev": "\(rev)"])
+            return
+        }
+
+        if (method == "GET" || method == "HEAD") && path.hasPrefix("/api/asset/") {
+            let encodedRel = String(path.dropFirst("/api/asset/".count))
+            let relPath = encodedRel.removingPercentEncoding ?? encodedRel
+            serveMediaAssetLocked(conn, method: method, relPath: relPath, rangeHeader: headers["range"])
+            return
+        }
+
+        if method == "GET" && path == "/api/events" {
+            let cid = (query["clientId"]?.isEmpty == false) ? String(query["clientId"]!.prefix(64)) : UUID().uuidString.lowercased()
+            let rawName = (query["name"] ?? "Member").trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = rawName.isEmpty ? "Member" : String(rawName.prefix(60))
+            let role = String((query["role"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+            openSSEStreamLocked(conn, clientId: cid, name: name, role: role)
+            return
+        }
+
+        if method == "POST" && path == "/api/client-meta" {
+            if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+               let cid = json["clientId"] as? String,
+               var existing = sseClients[cid] {
+                if let n = json["name"] as? String {
+                    let trimmed = n.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { existing.name = String(trimmed.prefix(60)) }
+                }
+                if let r = json["role"] as? String {
+                    existing.role = String(r.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+                }
+                sseClients[cid] = existing
+                broadcastClientsLocked()
+            }
+            sendJSONLocked(conn, status: "200 OK", object: ["ok": true])
+            return
+        }
+
+        sendJSONLocked(conn, status: "404 Not Found", object: ["ok": false, "error": "Not found"])
+    }
+
+    private func serveMediaAssetLocked(_ conn: NWConnection, method: String, relPath: String, rangeHeader: String?) {
+        guard isSafeMediaRelPath(relPath) else {
+            sendJSONLocked(conn, status: "400 Bad Request", object: ["ok": false, "error": "Invalid asset path"])
+            return
+        }
+        let ext = URL(fileURLWithPath: relPath).pathExtension.lowercased()
+        let mime = Self.allowedMediaMimes[ext] ?? "application/octet-stream"
+
+        let fileData: Data?
+        if let staged = stagedAssets[relPath] {
+            fileData = staged
+        } else {
+            let dirId = activeDirId ?? (registry.getStorageInfo()["dirId"] as? String)
+            if let did = dirId {
+                var resolved: Data?
+                for candidateRel in [relPath, "演出资料/" + relPath] {
+                    if let url = try? registry.resolveSafeURL(dirId: did, relPath: candidateRel) {
+                        let vals = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+                        if vals?.isSymbolicLink != true && vals?.isRegularFile == true,
+                           let d = try? Data(contentsOf: url, options: .mappedIfSafe) {
+                            resolved = d
+                            break
+                        }
+                    }
+                }
+                fileData = resolved
+            } else {
+                fileData = nil
+            }
+        }
+
+        guard let data = fileData else {
+            sendJSONLocked(conn, status: "404 Not Found", object: ["ok": false, "error": "Asset not found"])
+            return
+        }
+
+        let total = data.count
+        var extra: [String: String] = [
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "private, max-age=60"
+        ]
+
+        if let rh = rangeHeader, rh.lowercased().hasPrefix("bytes="), total > 0 {
+            let spec = rh.dropFirst(6).split(separator: ",", maxSplits: 1).first.map(String.init) ?? ""
+            let bounds = spec.split(separator: "-", omittingEmptySubsequences: false)
+            if bounds.count == 2 {
+                var start: Int?
+                var end: Int?
+                if bounds[0].isEmpty, let suffix = Int(bounds[1]), suffix > 0 {
+                    start = max(0, total - suffix)
+                    end = total - 1
+                } else if let s = Int(bounds[0]) {
+                    start = s
+                    end = bounds[1].isEmpty ? (total - 1) : Int(bounds[1])
+                }
+                if let s = start, let e = end, s >= 0 && s < total && e >= s {
+                    let clampedEnd = min(e, total - 1)
+                    let slice = data.subdata(in: s..<(clampedEnd + 1))
+                    extra["Content-Range"] = "bytes \(s)-\(clampedEnd)/\(total)"
+                    extra["Content-Length"] = "\(slice.count)"
+                    sendHTTPResponseLocked(conn, status: "206 Partial Content", contentType: mime, body: method == "HEAD" ? Data() : slice, extraHeaders: extra)
+                    return
+                }
+            }
+            extra["Content-Range"] = "bytes */\(total)"
+            sendHTTPResponseLocked(conn, status: "416 Range Not Satisfiable", contentType: "text/plain", body: Data(), extraHeaders: extra)
+            return
+        }
+
+        extra["Content-Length"] = "\(total)"
+        sendHTTPResponseLocked(conn, status: "200 OK", contentType: mime, body: method == "HEAD" ? Data() : data, extraHeaders: extra)
+    }
+
+    private func openSSEStreamLocked(_ conn: NWConnection, clientId: String, name: String, role: String) {
+        if let prev = sseClients[clientId] {
+            prev.connection.cancel()
+        }
+        let header =
+            "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: text/event-stream; charset=utf-8\r\n" +
+            "Cache-Control: no-cache\r\n" +
+            "Connection: keep-alive\r\n" +
+            "Access-Control-Allow-Origin: *\r\n\r\n"
+        let client = SSEClient(id: clientId, name: name, role: role, connectedAt: Int64(Date().timeIntervalSince1970 * 1000), connection: conn)
+        sseClients[clientId] = client
+
+        conn.stateUpdateHandler = { [weak self] st in
+            guard let self = self else { return }
+            switch st {
+            case .cancelled, .failed:
+                if self.sseClients[clientId]?.connection === conn {
+                    self.sseClients.removeValue(forKey: clientId)
+                    self.broadcastClientsLocked()
+                }
+            default:
+                break
+            }
+        }
+        // Keep reading to detect remote FIN cleanly
+        watchSSECloseLocked(conn, clientId: clientId)
+
+        conn.send(content: Data(header.utf8), completion: .contentProcessed { [weak self] err in
+            guard let self = self else { return }
+            if err != nil {
+                self.sseClients.removeValue(forKey: clientId)
+                conn.cancel()
+                self.broadcastClientsLocked()
+                return
+            }
+            if let stateFrame = self.formatSSE(event: "state", payload: self.playbackState) {
+                conn.send(content: Data(stateFrame.utf8), completion: .idempotent)
+            }
+            self.broadcastClientsLocked()
+        })
+    }
+
+    private func watchSSECloseLocked(_ conn: NWConnection, clientId: String) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 256) { [weak self] _, _, isComplete, error in
+            guard let self = self else { return }
+            if isComplete || error != nil {
+                if self.sseClients[clientId]?.connection === conn {
+                    self.sseClients.removeValue(forKey: clientId)
+                    self.broadcastClientsLocked()
+                }
+                conn.cancel()
+            } else {
+                self.watchSSECloseLocked(conn, clientId: clientId)
+            }
+        }
+    }
+
+    private func broadcastClientsLocked() {
+        let list = publicClientsLocked()
+        broadcastSSELocked(event: "clients", payload: ["count": list.count, "list": list])
+        notifyStatusLocked()
+    }
+
+    private func formatSSE(event: String, payload: [String: Any]) -> String? {
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return "event: \(event)\ndata: \(json)\n\n"
+    }
+
+    private func broadcastSSELocked(event: String, payload: [String: Any]) {
+        guard let frame = formatSSE(event: event, payload: payload) else { return }
+        sendRawToAllSSELocked(frame)
+    }
+
+    private func sendRawToAllSSELocked(_ text: String) {
+        let data = Data(text.utf8)
+        for (cid, client) in sseClients {
+            client.connection.send(content: data, completion: .contentProcessed { [weak self] err in
+                guard let self = self, err != nil else { return }
+                if self.sseClients[cid]?.connection === client.connection {
+                    self.sseClients.removeValue(forKey: cid)
+                    client.connection.cancel()
+                    self.broadcastClientsLocked()
+                }
+            })
+        }
+    }
+
+    private func sendJSONLocked(_ conn: NWConnection, status: String, object: [String: Any]) {
+        let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
+        sendHTTPResponseLocked(conn, status: status, contentType: "application/json; charset=utf-8", body: data)
+    }
+
+    private func sendHTTPResponseLocked(_ conn: NWConnection, status: String, contentType: String, body: Data, extraHeaders: [String: String] = [:]) {
+        var hdrs = extraHeaders
+        if hdrs["Cache-Control"] == nil { hdrs["Cache-Control"] = "no-store" }
+        if hdrs["Content-Length"] == nil { hdrs["Content-Length"] = "\(body.count)" }
+        hdrs["Access-Control-Allow-Origin"] = "*"
+        hdrs["Access-Control-Allow-Headers"] = "Content-Type, X-Stagebook-Token"
+        hdrs["Access-Control-Allow-Methods"] = "GET, POST, HEAD, OPTIONS"
+        hdrs["Connection"] = "close"
+
+        var head = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\n"
+        for (k, v) in hdrs {
+            head += "\(k): \(v)\r\n"
+        }
+        head += "\r\n"
+        var full = Data(head.utf8)
+        full.append(body)
+        conn.send(content: full, completion: .contentProcessed { _ in
+            conn.cancel()
+        })
+    }
+}
+
+// MARK: - Native Git / GitHub Sync Helper
+
+final class MacGitSyncService {
+    private let fm = FileManager.default
+    private let queue = DispatchQueue(label: "io.stagebook.gitsync")
+
+    private func runGit(_ args: [String], in dir: URL) -> (code: Int32, stdout: String, stderr: String) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["git"] + args
+        proc.currentDirectoryURL = dir
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        do {
+            try proc.run()
+        } catch {
+            return (-1, "", error.localizedDescription)
+        }
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        return (
+            proc.terminationStatus,
+            String(data: outData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        )
+    }
+
+    private func statusSync(in dir: URL) -> [String: Any] {
+        let ver = runGit(["--version"], in: dir)
+        if ver.code != 0 {
+            return ["gitAvailable": false, "isRepo": false, "path": dir.path, "error": "Git is not installed"] as [String: Any]
+        }
+        let top = runGit(["rev-parse", "--show-toplevel"], in: dir)
+        let canonicalDir = dir.resolvingSymlinksInPath().standardizedFileURL.path
+        let topPath = top.code == 0 ? URL(fileURLWithPath: top.stdout).resolvingSymlinksInPath().standardizedFileURL.path : ""
+        guard top.code == 0 && topPath == canonicalDir else {
+            return ["gitAvailable": true, "isRepo": false, "path": canonicalDir] as [String: Any]
+        }
+        let branchRes = runGit(["rev-parse", "--abbrev-ref", "HEAD"], in: dir)
+        let branch = (branchRes.code == 0 && !branchRes.stdout.isEmpty && branchRes.stdout != "HEAD") ? branchRes.stdout : "main"
+        let remoteRes = runGit(["remote", "get-url", "origin"], in: dir)
+        let remoteUrl = remoteRes.code == 0 ? remoteRes.stdout : ""
+        let porcelain = runGit(["status", "--porcelain"], in: dir)
+        let dirtyCount = porcelain.stdout.isEmpty ? 0 : porcelain.stdout.split(separator: "\n").count
+        var ahead = 0
+        var behind = 0
+        let ab = runGit(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], in: dir)
+        if ab.code == 0 {
+            let cols = ab.stdout.split(whereSeparator: { $0 == "\t" || $0 == " " })
+            if cols.count == 2 {
+                ahead = Int(cols[0]) ?? 0
+                behind = Int(cols[1]) ?? 0
+            }
+        }
+        var lastCommit: [String: String]?
+        let logRes = runGit(["log", "-1", "--format=%h%n%s%n%cI"], in: dir)
+        if logRes.code == 0 && !logRes.stdout.isEmpty {
+            let lines = logRes.stdout.components(separatedBy: "\n")
+            if lines.count >= 3 {
+                lastCommit = ["hash": lines[0], "subject": lines[1], "date": lines[2]]
+            }
+        }
+        var out: [String: Any] = [
+            "gitAvailable": true,
+            "isRepo": true,
+            "path": canonicalDir,
+            "branch": branch,
+            "remoteUrl": remoteUrl,
+            "dirtyCount": dirtyCount,
+            "ahead": ahead,
+            "behind": behind
+        ]
+        if let lc = lastCommit { out["lastCommit"] = lc }
+        return out
+    }
+
+    func getStatus(dir: URL, completion: @escaping ([String: Any]) -> Void) {
+        queue.async {
+            let res = self.statusSync(in: dir)
+            DispatchQueue.main.async { completion(res) }
+        }
+    }
+
+    func initRepo(dir: URL, remoteUrl: String, branch: String, completion: @escaping ([String: Any]?, String?) -> Void) {
+        queue.async {
+            let cleanBranch = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalBranch = cleanBranch.isEmpty ? "main" : cleanBranch
+            let branchPattern = "^[A-Za-z0-9._/-]+$"
+            if finalBranch.hasPrefix("-") || finalBranch.range(of: branchPattern, options: .regularExpression) == nil {
+                DispatchQueue.main.async { completion(nil, "Invalid branch name") }
+                return
+            }
+            let cleanRemote = remoteUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleanRemote.hasPrefix("-") || cleanRemote.contains("\n") || cleanRemote.contains("\r") || cleanRemote.contains("\0") {
+                DispatchQueue.main.async { completion(nil, "Invalid remote repository URL") }
+                return
+            }
+
+            let giURL = dir.appendingPathComponent(".gitignore")
+            let required = ["backups/", ".DS_Store", ".stagebook-tmp-*", "Thumbs.db"]
+            var existing = (try? String(contentsOf: giURL, encoding: .utf8)) ?? ""
+            var changed = false
+            for entry in required where !existing.contains(entry) {
+                if !existing.isEmpty && !existing.hasSuffix("\n") { existing += "\n" }
+                existing += entry + "\n"
+                changed = true
+            }
+            if changed || !self.fm.fileExists(atPath: giURL.path) {
+                try? existing.write(to: giURL, atomically: true, encoding: .utf8)
+            }
+
+            let currentStatus = self.statusSync(in: dir)
+            if (currentStatus["isRepo"] as? Bool) != true {
+                let initRes = self.runGit(["init", "-b", finalBranch], in: dir)
+                if initRes.code != 0 {
+                    _ = self.runGit(["init"], in: dir)
+                    _ = self.runGit(["checkout", "-B", finalBranch], in: dir)
+                }
+            }
+
+            if !cleanRemote.isEmpty {
+                let hasOrigin = self.runGit(["remote", "get-url", "origin"], in: dir).code == 0
+                let remRes = self.runGit(hasOrigin ? ["remote", "set-url", "origin", cleanRemote] : ["remote", "add", "origin", cleanRemote], in: dir)
+                if remRes.code != 0 {
+                    DispatchQueue.main.async { completion(nil, remRes.stderr.isEmpty ? "Failed to configure remote" : remRes.stderr) }
+                    return
+                }
+            }
+
+            let st = self.statusSync(in: dir)
+            DispatchQueue.main.async { completion(st, nil) }
+        }
+    }
+
+    func pull(dir: URL, completion: @escaping ([String: Any]?, String?) -> Void) {
+        queue.async {
+            let st = self.statusSync(in: dir)
+            guard (st["isRepo"] as? Bool) == true else {
+                DispatchQueue.main.async { completion(nil, "Current storage folder is not a Git repository") }
+                return
+            }
+            let remote = st["remoteUrl"] as? String ?? ""
+            guard !remote.isEmpty else {
+                DispatchQueue.main.async { completion(nil, "No remote repository configured") }
+                return
+            }
+            if (st["dirtyCount"] as? Int ?? 0) > 0 {
+                DispatchQueue.main.async {
+                    completion(["ok": false, "dirty": true, "error": "Uncommitted local changes exist; push or commit before pulling."] as [String: Any], nil)
+                }
+                return
+            }
+            let branch = st["branch"] as? String ?? "main"
+            let before = self.runGit(["rev-parse", "HEAD"], in: dir).stdout
+            let fetch = self.runGit(["fetch", "origin"], in: dir)
+            if fetch.code != 0 {
+                DispatchQueue.main.async { completion(nil, fetch.stderr.isEmpty ? "git fetch failed" : fetch.stderr) }
+                return
+            }
+            let pullRes = self.runGit(["pull", "--ff-only", "origin", branch], in: dir)
+            if pullRes.code != 0 {
+                if pullRes.stderr.contains("couldn't find remote ref") {
+                    let after = self.statusSync(in: dir)
+                    DispatchQueue.main.async { completion(["ok": true, "updated": false, "summary": "Remote branch has no commits yet.", "status": after] as [String: Any], nil) }
+                    return
+                }
+                DispatchQueue.main.async { completion(nil, pullRes.stderr.isEmpty ? "git pull failed" : pullRes.stderr) }
+                return
+            }
+            let afterHash = self.runGit(["rev-parse", "HEAD"], in: dir).stdout
+            let updated = !afterHash.isEmpty && afterHash != before
+            let afterStatus = self.statusSync(in: dir)
+            DispatchQueue.main.async {
+                completion(["ok": true, "updated": updated, "summary": pullRes.stdout.isEmpty ? (updated ? "Updated from remote" : "Already up to date") : pullRes.stdout, "status": afterStatus] as [String: Any], nil)
+            }
+        }
+    }
+
+    func commitAndPush(dir: URL, message: String, completion: @escaping ([String: Any]?, String?) -> Void) {
+        queue.async {
+            let st = self.statusSync(in: dir)
+            guard (st["isRepo"] as? Bool) == true else {
+                DispatchQueue.main.async { completion(nil, "Current storage folder is not a Git repository") }
+                return
+            }
+            _ = self.runGit(["add", "-A"], in: dir)
+            let porcelain = self.runGit(["status", "--porcelain"], in: dir)
+            var committed = false
+            if !porcelain.stdout.isEmpty {
+                let trimmedMsg = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                let msg = trimmedMsg.isEmpty ? "Stagebook sync update" : String(trimmedMsg.prefix(200))
+                var commitArgs: [String] = []
+                if self.runGit(["config", "user.name"], in: dir).code != 0 {
+                    commitArgs += ["-c", "user.name=Stagebook"]
+                }
+                if self.runGit(["config", "user.email"], in: dir).code != 0 {
+                    commitArgs += ["-c", "user.email=stagebook@local"]
+                }
+                commitArgs += ["commit", "-m", msg]
+                let commitRes = self.runGit(commitArgs, in: dir)
+                if commitRes.code != 0 {
+                    DispatchQueue.main.async { completion(nil, commitRes.stderr.isEmpty ? "git commit failed" : commitRes.stderr) }
+                    return
+                }
+                committed = true
+            }
+            let branch = st["branch"] as? String ?? "main"
+            let remote = st["remoteUrl"] as? String ?? ""
+            var pushed = false
+            if !remote.isEmpty {
+                let pushRes = self.runGit(["push", "-u", "origin", branch], in: dir)
+                if pushRes.code != 0 {
+                    DispatchQueue.main.async { completion(nil, pushRes.stderr.isEmpty ? "git push failed" : pushRes.stderr) }
+                    return
+                }
+                pushed = true
+            }
+            let headHash = self.runGit(["rev-parse", "--short", "HEAD"], in: dir).stdout
+            let afterStatus = self.statusSync(in: dir)
+            let summary = pushed ? "Committed and pushed" : (committed ? "Committed locally" : "Nothing to commit")
+            DispatchQueue.main.async {
+                completion(["ok": true, "committed": committed, "pushed": pushed, "commit": headHash, "summary": summary, "status": afterStatus] as [String: Any], nil)
+            }
+        }
+    }
+}
+
 // MARK: - Main Application Delegate
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply, WKDownloadDelegate {
@@ -480,6 +1402,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     private let smokeTestMode = CommandLine.arguments.contains("--smoke-test")
     private let smokeStorageDir: URL?
     private let registry: DesktopFileRegistry
+    private lazy var lanServer: MacLanRoomServer = {
+        let resourceRoot = Bundle.main.resourceURL ?? Bundle.main.bundleURL
+        let srv = MacLanRoomServer(registry: registry, resourceRoot: resourceRoot, appVersion: appVersion)
+        srv.onStatusChange = { [weak self] status in
+            self?.emitToWeb(["type": "lan-status", "status": status])
+        }
+        return srv
+    }()
+    private let gitSync = MacGitSyncService()
     private var recentMenu: NSMenu!
     private var revealMenuItem: NSMenuItem?
 
@@ -519,6 +1450,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        lanServer.stopRoomSync()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -638,6 +1573,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             changeStorageLocation: () => invoke('changeStorageLocation'),
             resetStorageLocation: () => invoke('resetStorageLocation'),
             revealStorage: () => invoke('revealStorage'),
+            lanStartRoom: (payload) => invoke('lanStartRoom', payload || {}),
+            lanStopRoom: () => invoke('lanStopRoom'),
+            lanGetStatus: () => invoke('lanGetStatus'),
+            lanUpdateLibrary: (payload) => invoke('lanUpdateLibrary', payload || {}),
+            lanStageAsset: (relPath, base64) => invoke('lanStageAsset', { relPath, base64 }),
+            lanBroadcastState: (state) => invoke('lanBroadcastState', state || {}),
+            gitSyncStatus: () => invoke('gitSyncStatus'),
+            gitSyncInit: (opts) => invoke('gitSyncInit', opts || {}),
+            gitSyncPull: () => invoke('gitSyncPull'),
+            gitSyncPush: (opts) => invoke('gitSyncPush', opts || {}),
             saveDownload: (filename, base64, mimeType) => invoke('saveDownload', { filename, base64, mimeType: mimeType || 'application/octet-stream' }),
             revealDirectory: (dirId) => invoke('revealDirectory', { dirId }),
             recordRecent: (dirId, label) => invoke('recordRecent', { dirId, label: label || '' }),
@@ -681,6 +1626,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         let storageMgr = makeCommandItem("Storage Manager…", command: "storage-manager", key: "l")
         storageMgr.keyEquivalentModifierMask = [.command, .option]
         fileMenu.addItem(storageMgr)
+        let teamSync = makeCommandItem("Team Sync & Rehearsal Room…", command: "team-sync", key: "t")
+        teamSync.keyEquivalentModifierMask = [.command, .option]
+        fileMenu.addItem(teamSync)
         fileMenu.addItem(makeCommandItem("Open App Storage", command: "open-app-storage", key: ""))
         fileMenu.addItem(makeCommandItem("Reveal App Storage in Finder", command: "reveal-storage", key: ""))
         fileMenu.addItem(.separator())
@@ -1041,6 +1989,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             NSWorkspace.shared.open(registry.activeStorageURL())
             replyHandler(true, nil)
 
+        case "lanStartRoom":
+            lanServer.startRoom(payload: payload) { status, err in
+                replyHandler(status, err)
+            }
+
+        case "lanStopRoom":
+            lanServer.stopRoom { status in
+                replyHandler(status, nil)
+            }
+
+        case "lanGetStatus":
+            lanServer.getStatus { status in
+                replyHandler(status, nil)
+            }
+
+        case "lanUpdateLibrary":
+            lanServer.updateLibrary(payload: payload) { status in
+                replyHandler(status, nil)
+            }
+
+        case "lanStageAsset":
+            guard let relPath = payload["relPath"] as? String,
+                  let base64 = payload["base64"] as? String else {
+                replyHandler(nil, "Missing stage asset parameters")
+                return
+            }
+            lanServer.stageAsset(relPath: relPath, base64: base64) { res, err in
+                replyHandler(res, err)
+            }
+
+        case "lanBroadcastState":
+            lanServer.broadcastState(payload: payload) { state in
+                replyHandler(state, nil)
+            }
+
+        case "gitSyncStatus":
+            let dir = (connectedFolderId.flatMap { registry.directoryURL(for: $0) }) ?? registry.activeStorageURL()
+            gitSync.getStatus(dir: dir) { status in
+                replyHandler(status, nil)
+            }
+
+        case "gitSyncInit":
+            let dir = (connectedFolderId.flatMap { registry.directoryURL(for: $0) }) ?? registry.activeStorageURL()
+            let remoteUrl = payload["remoteUrl"] as? String ?? ""
+            let branch = payload["branch"] as? String ?? "main"
+            gitSync.initRepo(dir: dir, remoteUrl: remoteUrl, branch: branch) { status, err in
+                replyHandler(status, err)
+            }
+
+        case "gitSyncPull":
+            let dir = (connectedFolderId.flatMap { registry.directoryURL(for: $0) }) ?? registry.activeStorageURL()
+            gitSync.pull(dir: dir) { res, err in
+                replyHandler(res, err)
+            }
+
+        case "gitSyncPush":
+            let dir = (connectedFolderId.flatMap { registry.directoryURL(for: $0) }) ?? registry.activeStorageURL()
+            let message = payload["message"] as? String ?? ""
+            gitSync.commitAndPush(dir: dir, message: message) { res, err in
+                replyHandler(res, err)
+            }
+
         case "saveDownload":
             guard let filename = payload["filename"] as? String,
                   let base64 = payload["base64"] as? String,
@@ -1277,6 +2287,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         if (!manifestStat?.exists) throw new Error('saveFolder did not write manifest.json');
         await openDirectory(projDir);
         const dirtyAfterOpen = b.isDirty();
+        // Test native Swift LAN Rehearsal Room HTTP + Auth + Range 206 + Git Sync status
+        const lanStatus = await d.lanStartRoom({ port: 0, showTitle: 'Smoke Show', songTitle: 'Smoke Song', showId: 's1', songId: 'q1', libraryJson: JSON.stringify({ version: 1, shows: lib.shows }) });
+        if (!lanStatus?.running || !lanStatus?.port || !lanStatus?.token) throw new Error('Native LAN room failed to start');
+        const base = 'http://127.0.0.1:' + lanStatus.port;
+        const unauth = await fetch(base + '/api/info?token=0000');
+        if (unauth.status !== 401) throw new Error('Expected 401 on bad room token, got ' + unauth.status);
+        const infoResp = await fetch(base + '/api/info?token=' + lanStatus.token);
+        if (infoResp.status !== 200) throw new Error('Expected 200 on /api/info, got ' + infoResp.status);
+        const infoJson = await infoResp.json();
+        await d.lanStageAsset('shows/s1/songs/q1/assets/test.mp3', btoa('0123456789ABCDEF'));
+        const rangeResp = await fetch(base + '/api/asset/shows/s1/songs/q1/assets/test.mp3?token=' + lanStatus.token, { headers: { Range: 'bytes=0-3' } });
+        if (rangeResp.status !== 206) throw new Error('Expected 206 Range response, got ' + rangeResp.status);
+        const rangeSlice = await rangeResp.text();
+        if (rangeSlice !== '0123') throw new Error('Range slice mismatch: ' + rangeSlice);
+        const lanStopped = await d.lanStopRoom();
+        if (lanStopped?.running) throw new Error('Native LAN room did not stop');
+        const gitStat = await d.gitSyncStatus();
         return {
           ok: true,
           platform: d.platform,
@@ -1289,6 +2316,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
           traversalBlocked,
           manifestSaved: manifestStat.exists,
           dirtyAfterOpen,
+          lanRoomVerified: infoJson.ok === true && rangeSlice === '0123',
+          gitAvailable: Boolean(gitStat?.gitAvailable),
           origin: location.origin
         };
         } catch (err) {

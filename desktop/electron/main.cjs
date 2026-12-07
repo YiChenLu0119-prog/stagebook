@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell } = require('electron');
 const { createDesktopFSService } = require('./fs-service.cjs');
+const { createLanRoomService } = require('./lan-room.cjs');
+const { createGitSyncService } = require('./git-sync.cjs');
 
 const isMac = process.platform === 'darwin';
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -47,6 +49,8 @@ process.env.STAGEBOOK_APP_VERSION = appVersion;
 
 let mainWindow = null;
 let fsService = null;
+let lanRoomService = null;
+let gitSyncService = null;
 let isDirty = false;
 let connectedFolderId = null;
 let allowingClose = false;
@@ -137,6 +141,7 @@ function buildApplicationMenu() {
       label: 'File',
       submenu: [
         { label: 'Storage Manager…', accelerator: 'CmdOrCtrl+Alt+L', click: () => sendCommand({ type: 'storage-manager' }) },
+        { label: 'Team Sync & Rehearsal Room…', accelerator: 'CmdOrCtrl+Alt+T', click: () => sendCommand({ type: 'team-sync' }) },
         { label: 'Open App Storage', click: () => sendCommand({ type: 'open-app-storage' }) },
         { label: isMac ? 'Reveal App Storage in Finder' : 'Reveal App Storage in Explorer', click: () => sendCommand({ type: 'reveal-storage' }) },
         { type: 'separator' },
@@ -267,6 +272,19 @@ function registerIPC() {
     return true;
   });
 
+  ipcMain.handle('stagebook:lanStartRoom', (_event, payload) => lanRoomService.startRoom(payload || {}));
+  ipcMain.handle('stagebook:lanStopRoom', () => lanRoomService.stopRoom());
+  ipcMain.handle('stagebook:lanGetStatus', () => lanRoomService.getStatus());
+  ipcMain.handle('stagebook:lanUpdateLibrary', (_event, payload) => lanRoomService.updateLibrary(payload || {}));
+  ipcMain.handle('stagebook:lanStageAsset', (_event, relPath, base64) => lanRoomService.stageAsset(relPath, base64));
+  ipcMain.handle('stagebook:lanBroadcastState', (_event, state) => lanRoomService.broadcastState(state || {}));
+
+  const resolveActiveGitDir = () => (connectedFolderId && fsService.getDirectoryPath(connectedFolderId)) || fsService.getStorageInfo().path;
+  ipcMain.handle('stagebook:gitSyncStatus', () => gitSyncService.getStatus(resolveActiveGitDir()));
+  ipcMain.handle('stagebook:gitSyncInit', (_event, opts) => gitSyncService.initRepo(resolveActiveGitDir(), opts || {}));
+  ipcMain.handle('stagebook:gitSyncPull', () => gitSyncService.pull(resolveActiveGitDir()));
+  ipcMain.handle('stagebook:gitSyncPush', (_event, opts) => gitSyncService.commitAndPush(resolveActiveGitDir(), opts || {}));
+
   ipcMain.handle('stagebook:saveDownload', async (_event, filename, base64) => {
     const result = await dialog.showSaveDialog(mainWindow, {
       defaultPath: String(filename || 'Stagebook.zip')
@@ -389,6 +407,13 @@ if (!gotLock) {
   app.whenReady().then(() => {
     fsService = createDesktopFSService({ stateDir: app.getPath('userData') });
     const webRoot = resolveWebRoot();
+    lanRoomService = createLanRoomService({
+      fsService,
+      getHtmlPath: () => path.join(webRoot, 'Stagebook.html'),
+      appVersion,
+      onStateChange: (status) => sendCommand({ type: 'lan-status', status })
+    });
+    gitSyncService = createGitSyncService({ fsService });
     const mimeByExt = {
       '.html': 'text/html; charset=utf-8',
       '.js': 'application/javascript; charset=utf-8',
@@ -427,6 +452,10 @@ if (!gotLock) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
+  });
+
+  app.on('before-quit', () => {
+    if (lanRoomService) void lanRoomService.stopRoom();
   });
 
   app.on('window-all-closed', () => {

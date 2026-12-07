@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copy to: android/app/src/main/res/xml/network_security_config.xml
+  Reference from AndroidManifest.xml:
+    <application android:networkSecurityConfig="@xml/network_security_config" ...>
+
+  Security policy:
+  - Public internet traffic defaults to HTTPS-only (cleartextTrafficPermitted="false").
+  - Cleartext HTTP is permitted for local loopback and mDNS (.local) LAN rehearsal hosts.
+  - Private RFC1918 LAN rehearsal subnets:
+      * 10.0.0.0/8
+      * 172.16.0.0/12
+      * 192.168.0.0/16
+      * localhost / 127.0.0.1
+    Android's <domain> matcher does not parse CIDR wildcards directly. Prefer connecting
+    to the director's `.local` mDNS hostname (covered below). If your rehearsal Wi-Fi
+    disables mDNS and requires connecting by a raw RFC1918 IP (e.g., 192.168.1.42),
+    either add that static host IP under <domain-config> below or set
+    cleartextTrafficPermitted="true" on <base-config> for internal rehearsal builds
+    (Stagebook's client makes zero public network requests).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="true">local</domain>
+        <!-- Optional: add static rehearsal room RFC1918 IPs from 10.0.0.0/8, 172.16.0.0/12, or 192.168.0.0/16 -->
+        <!-- <domain includeSubdomains="false">192.168.1.10</domain> -->
+    </domain-config>
+</network-security-config>

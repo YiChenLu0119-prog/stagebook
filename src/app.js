@@ -537,6 +537,7 @@ async function action(a){
  switch(a){
  case 'library':libraryDialog();break;
  case 'storage-manager':if(typeof StagebookStorage!=='undefined')await StagebookStorage.storageManagerDialog();break;
+case 'team-sync':if(typeof StagebookTeam!=='undefined')await StagebookTeam.teamSyncDialog();break;
  case 'open':openDialog();break;
  case 'save':await saveWork();break;
  case 'save-folder':await saveFolder();break;
