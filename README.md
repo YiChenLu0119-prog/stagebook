@@ -1,12 +1,27 @@
 # Stagebook · 走台本
 
-**Offline-first musical theatre & stage blocking studio — plan formations, partner choreography, music beat cues, singing harmony, rehearsal video, and lighting cues in one self-contained workspace.**
+**Now evolving from a single HTML tool into a full offline-first Stagebook App — native macOS desktop app, cross-platform desktop & mobile shells, built-in local production library, live rehearsal-room QR sync, and 100% backwards-compatible portable ZIP / HTML handoff.**
 
-**面向音乐剧、话剧与校园剧团的完全离线走台编排工作台——在一套无需账号、零云端依赖的软件里，完整搞定舞台走位、双人编舞、音乐卡点、大字练歌、和声谱面、排练录像与控台灯光提示。**
+**现已从单一网页工具升级为完整的离线优先「走台本 App」形态——原生 macOS 桌面应用、跨平台桌面与移动端外壳、内置自动管理的本地演出库、排练室局域网扫码同屏，同时 100% 兼容原有离线 ZIP / 单文件 HTML 分享包。**
 
-> **[Download Offline Package v10.1.2 / 下载离线包](https://github.com/YiChenLu0119-prog/stagebook/releases/download/v10.1.2/Stagebook-v10.1.2-offline.zip)** · [What's New / 近期重磅更新](#whats-new--近期重磅更新) · [Quick Start / 三步上手](#start-in-three-steps--三步快速上手) · [Hamilton Demo / 汉密尔顿示例](#try-the-hamilton-production--体验汉密尔顿完整示例包) · [Desktop & Storage / 客户端与储存](#desktop-mobile--offline-storage--桌面端移动端与离线储存) · [FAQ / 常见问题](#faq--常见问题) · [Roadmap](docs/ROADMAP.md)
+> **[App Form & Platforms / 全新 App 形态](#the-new-app-form--全新的-app-形态)** · **[What's New / 近期重磅更新](#whats-new--近期重磅更新)** · **[Quick Start / 三步上手](#start-in-three-steps--三步快速上手)** · **[Hamilton Demo / 汉密尔顿示例](#try-the-hamilton-production--体验汉密尔顿完整示例包)** · **[FAQ / 常见问题](#faq--常见问题)** · **[Download v10.1.2 Offline Archive / 旧版离线归档](https://github.com/YiChenLu0119-prog/stagebook/releases/download/v10.1.2/Stagebook-v10.1.2-offline.zip)** · [Roadmap](docs/ROADMAP.md)
 
-![Stagebook Edit workspace with partner hand-holding, actor-bound dance and golden beat diamonds on each actor's timeline row](docs/images/v10.2/blocking-choreo.jpg)
+![Stagebook App Edit workspace with partner hand-holding, actor-bound dance and golden beat diamonds on each actor's timeline row](docs/images/v10.2/blocking-choreo.jpg)
+
+---
+
+## The New App Form · 全新的 App 形态
+
+**English:** Stagebook is no longer just a loose HTML file you hunt for in Downloads and risk losing when clearing browser cache. It is now built as a **true standalone rehearsal app** while keeping the zero-account, zero-cloud, open-folder philosophy intact:
+
+**中文：** 走台本不再只是一个容易混在浏览器标签页里、清缓存就怕丢数据的孤立网页文件，而是真正面向剧团日常排练打造的**独立 App 形态**，同时完整保留「免账号、零云端依赖、数据完全握在自己手里」的原则：
+
+| Platform / 形态 | English | 中文 |
+| :--- | :--- | :--- |
+| **macOS Native App** (`Stagebook.app` / `.dmg`) | Lightweight native Swift + WebKit app (`desktop/macos/`). Double-click from Applications—features **built-in managed local storage** (`~/Library/Application Support/Stagebook/Library/`), native Finder reveal & file dialogs, native **120Hz trackpad two-finger pinch-to-zoom** on the timeline, automatic rolling backups, and a one-click **QR LAN Sync Room**. | 轻量原生 Swift 客户端（`desktop/macos/`），像普通 Mac 软件一样双击即用：内置**自动管理的本地演出库**（`~/Library/Application Support/Stagebook/Library/`）、原生访达定位与文件选择、丝滑的 **Mac 触控板双指捏合缩放时间线**、自动滚动备份，以及一键开启**局域网扫码同屏房间**。 |
+| **Mobile & Tablet App** (iOS / iPadOS / Android PWA & Capacitor) | Responsive mobile rehearsal shell (`mobile/`) built for actors holding a phone or iPad on stage—featuring a dedicated **bottom rhythm-game beat cue strip**, large-type lyrics, touch two-finger pinch zoom, and instant **QR-code join** to the director's rehearsal room with zero app-store friction. | 专为演员拿在手里排练优化的移动端形态（`mobile/`）：自动切换**舞台下方音游卡点条**、大字练歌、触屏双指缩放时间线；排练现场扫导演电脑上的二维码就能免安装同步进房，也支持添加到主屏幕像原生 App 一样离线使用。 |
+| **Cross-Platform Desktop** (Electron) | Full Windows / Linux / macOS desktop shell (`desktop/electron/`) with native disk folder save, atomic writes, recent-project menu, and local media streaming. | 跨平台 Electron 桌面外壳（`desktop/electron/`），支持 Windows / Linux / macOS 本地文件夹直存、原子写入防损坏与最近项目快捷切换。 |
+| **Portable ZIP & Single-File HTML** | Every show stays 100% open in standard `stagebook-library` v1 JSON + media folders. Export a clean **ZIP** or standalone **Stagebook.html** anytime so anyone without the installed app can still open it offline. | 所有演出始终以公开透明的标准 `stagebook-library` v1 文件夹与 JSON 格式存放；随时可一键导出便携 **ZIP 演出包** 或免安装单文件 **Stagebook.html**，没装客户端的成员也能直接打开。 |
 
 ---
 
@@ -15,13 +30,13 @@
 | English | 中文 |
 | :--- | :--- |
 | **3-Role Workspace & Larger Stage** — Streamlined single-row header split into **Edit**, **Cast** (*Walkthrough · Sing · Rehearsal video*), and **Cue deck**, giving the stage ~24% more vertical room while syncing your selected role automatically across Walkthrough and Sing. | **三大角色工作台与更大舞台视野** — 精简为单行顶栏：**排戏**、**练戏**（*走位排练 · 大字练歌 · 排练视频*）、**控台**；舞台可视高度提升约 24%，切换「走位排练」与「大字练歌」自动保持同一角色。 |
-| **Rhythm-Game Advance Beat Cue in Walkthrough** — In Cast Walkthrough, dance beat hits transform into **osu!-style shrinking golden Approach Circles** around performers on stage plus a **3-second horizontal Beat Runway & Hit Line** (desktop panel, fullscreen top strip, and mobile bottom bar) so actors anticipate every hit on time. | **排练视图音游级卡点预告** — 演员在「走位排练」中练习时，舞台人物周围会出现类似音游的**金色缩圈预告（撞边即卡点）**，同时配备**提前 3 秒滑动的音游判定轨**（桌面侧栏、全屏舞台与手机端自动适配），跟着节奏一眼踩准大卡点。 |
+| **Rhythm-Game Advance Beat Cue in Walkthrough** — In Cast Walkthrough, dance beat hits transform into **osu!-style shrinking golden Approach Circles** around performers on stage plus a **3-second horizontal Beat Runway & Hit Line** (desktop side panel, fullscreen top bar, and mobile bottom bar) so actors anticipate every hit on time. | **排练视图音游级卡点预告** — 演员在「走位排练」中练习时，舞台人物周围会出现类似音游的**金色缩圈预告（撞边即卡点）**，同时配备**提前 3 秒滑动的音游判定轨**（桌面侧栏、全屏舞台顶部与手机端舞台下方自动适配），跟着节奏一眼踩准大卡点。 |
 | **Actor-Bound Timeline Actions** — Dances, beat hits, partner holds, hugs, spins, and turns live **directly inside each actor's own timeline row** (no separate crowded detail lane): non-overlapping moves sit inline with walks, while simultaneous actions stack neatly underneath. | **动作与卡点直接绑定到演员时间轨** — 原地跳舞、大卡点、牵手、拥抱、转圈与转身直接作为演员自己的动作显示在**对应演员行内**（无需单独占一栏）；不重叠时与走位同一行排布，边走边牵手等同时动作自动叠放在该演员下方。 |
 | **Unified Dance Ripples, Beat Hits & Live Tap-to-Edit** — Soft ripples indicate in-place dancing while big golden ripples mark exact musical hits inside the same dance clip. Turn on **🎹 Tap-to-Edit** to drop dances (`D`), golden beats (`B`), turns (`T`), holds (`H`), hugs (`G`), spins (`R`), and steps (`M`) live without pausing the music, then drag golden diamonds on the timeline to polish. | **原地跳舞小涟漪、卡点大涟漪与听歌快编** — 小涟漪表示原地跳舞状态，大涟漪标出舞段里的关键音乐卡点；开启 **🎹 听歌快编** 可不暂停音乐直接按键打卡（`D` 跳舞、`B` 卡点、`T` 转身、`H` 牵手、`G` 拥抱、`R` 转圈、`M` 加步骤），之后在演员时间条里拖动金色菱形点精修。 |
 | **Expressive Partner Actions & Optional Facing** — Two-actor **Hold hands** (drag one actor to move both in lockstep; hold `Alt` to nudge one alone), **Hug**, and **Spin** around Actor A, Actor B, or their midpoint. **Facing & turns** are strictly optional—zero arrows appear unless you choose to set a direction. | **双人互动动作与完全可选朝向** — 选中两位演员即可设置**牵手**（拖动一人自动同步走位，按住 `Alt` 可单独微调）、**拥抱**、以及以 A / B / 两人中点为圆心的**牵手转圈**；**朝向与转身完全可选**，未设置时舞台与播放画面零箭头干扰。 |
-| **Sharp-Corner Polyline Blocking** — Add acute corners directly inside a single movement step for crisp L-turns and zigzags with uniform travel speed along the path, alongside smooth curved routes and a floating multi-select formation bar (**Arc**, **Mirror L/R**, align & distribute). | **折线走位（单步锐角拐弯）与快捷队形条** — 一个步骤内即可直接画出锐角折线拐弯并保持匀速移动，与曲线绕弯自由切换；框选多名演员后自动浮出队形条，支持**弧形排布**、**左右镜像**与对齐等距。 |
-| **1-Click Lyric-to-Blocking & Synced Video Lyrics** — Hover any lyric line in Edit to drop a blocking step right at that timestamp (`+ Step`); Rehearsal Video now displays synced scrolling lyrics and lets you click any lyric to jump straight to that moment. | **歌词一键转走位与录像同步字幕** — 排戏时点歌词旁按钮即可在该句秒数一键新建走台步骤；排练视频页同步高亮滚动歌词，点任意一句即可跳转录像对应位置。 |
-| **Native macOS App, Local Library, LAN QR Sync & Trackpad Pinch Zoom** — Built-in native macOS `.app` / `.dmg` (and mobile PWA/Capacitor shell), automatic local library storage, one-click **QR LAN Sync Room** for cast phones/tablets, optional Git backup, and smooth **two-finger trackpad pinch-to-zoom** on macOS, Safari, Chrome, and touchscreens. | **原生 macOS 应用、内置本地库、局域网扫码同屏与触控板双指缩放** — 提供原生 macOS `.app` / `.dmg` 安装包（及移动端封装），打开即自动管理本地演出库；支持**局域网扫码同屏**让排练室手机平板即时同步、可选 Git 备份，并全面支持 macOS 触控板、浏览器与触屏的**双指捏合缩放时间线**。 |
+| **Sharp-Corner Polyline Blocking & Formation Bar** — Add acute corners directly inside a single movement step for crisp L-turns and zigzags with uniform travel speed along the path, alongside smooth curved routes and a floating multi-select formation bar (**Arc**, **Mirror L/R**, align & distribute). | **折线走位（单步锐角拐弯）与快捷队形条** — 一个步骤内即可直接画出锐角折线拐弯并保持匀速移动，与曲线绕弯自由切换；框选多名演员后自动浮出队形条，支持**弧形排布**、**左右镜像**与对齐等距。 |
+| **1-Click Lyric-to-Blocking & Synced Video Lyrics** — Hover any lyric line in Edit to drop a blocking step right at that timestamp (`+ Step`); Rehearsal Video displays synced scrolling lyrics and lets you click any lyric to jump straight to that moment. | **歌词一键转走位与录像同步字幕** — 排戏时点歌词旁按钮即可在该句秒数一键新建走台步骤；排练视频页同步高亮滚动歌词，点任意一句即可跳转录像对应位置。 |
+| **Native Trackpad Pinch Zoom & Storage Manager** — Smooth two-finger trackpad pinch-to-zoom on macOS native App, Safari, Chrome, and touchscreens, plus a unified **Storage Manager** showing space breakdown, cleanup tools, and optional Git team backup. | **触控板双指缩放与内置储存管理** — 全面修复并打通原生 Mac 客户端、Safari、Chrome 与触屏的双指捏合缩放时间线；左下角新增**储存管理**，直观查看各剧目与素材占用、清理旧备份并支持可选 Git 团队同步。 |
 
 ![Walkthrough view with osu-style golden Approach Circle on stage, Rhythm-Game Beat Runway HUD, and actor-bound timeline](docs/images/v10.2/walkthrough-rhythm.jpg)
 
@@ -30,18 +45,18 @@
 ## Start in Three Steps · 三步快速上手
 
 ### English
-1. **Open Stagebook.** Launch the native macOS **Stagebook.app**, or extract the offline ZIP and open **Stagebook.html** in any modern browser (keep the **演出资料** folder beside it). Completely offline—no account or internet required.
-2. **Open or create a production.** Explore the bundled demo, create a new show with the 3-step blank-song coach, or choose **⋯ → Import → Import production ZIP** to load an existing production. Choose **Quick guide → Start the tutorial** for a guided walkthrough.
-3. **Switch by rehearsal role.** Use **Edit** to stage blocking & choreography, **Cast** (*Walkthrough · Sing · Rehearsal video*) to practise your part, or **Cue deck** at the lighting & stage-management desk.
+1. **Launch the App.** Open **Stagebook.app** on macOS (built via `python3 desktop/macos/build_macos.py`), run the Electron desktop shell, install the mobile PWA, or open the standalone **dist/Stagebook.html** offline—no account or internet required.
+2. **Open or create a production.** Explore the bundled demo, start fresh with the 3-step blank-song coach, or choose **⋯ → Import → Import production ZIP** to bring in an existing show. Your library saves automatically into local app storage.
+3. **Switch by rehearsal role.** Use **Edit** to stage blocking & choreography, **Cast** (*Walkthrough · Sing · Rehearsal video*) to practise your role (or join live via **QR LAN Sync** on a phone/tablet), or **Cue deck** at the lighting & stage-management desk.
 
-*Switch among **English**, **Simplified Chinese (简体中文)**, **Traditional Chinese (繁體中文)**, **Japanese (日本語)**, and **Spanish (Español)** anytime under **⋯ → Interface language**. Use **Find a feature** (`?` / magnifying glass) to locate any control by name.*
+*Switch among **English**, **Simplified Chinese (简体中文)**, **Traditional Chinese (繁體中文)**, **Japanese (日本語)**, and **Spanish (Español)** anytime under **⋯ → Interface language**. Use **Find a feature** (magnifying glass) to highlight any control by name.*
 
 ### 中文
-1. **打开软件。** 直接运行原生 macOS 版 **Stagebook.app**，或解压离线包后用浏览器双击打开 **Stagebook.html**（保持同目录的 **演出资料** 文件夹在旁边）。全程 100% 离线，无需注册登录。
-2. **新建或打开演出。** 可以直接试用内置示例、跟着空白曲目三步引导从零开排，或点右上角 **⋯ → 导入 → 导入演出包 ZIP** 打开团里发来的走台包；也可以点 **使用引导 → 开始新手教程** 快速熟悉界面。
-3. **按排练角色切换视图。** 导演/编舞用 **排戏**，演员用 **练戏**（走位排练、大字练歌、排练视频），场控/灯光用 **控台**。
+1. **打开 App。** 在 Mac 上直接打开原生客户端 **Stagebook.app**（可通过 `python3 desktop/macos/build_macos.py` 本地一键打包 `.app` / `.dmg`），或使用跨平台桌面端、手机端 PWA，也可以直接双击离线单页 **dist/Stagebook.html**——全程免注册、免联网。
+2. **新建或导入演出。** 可以先看内置示例、用空白曲目三步引导从零编排，或点右上角 **⋯ → 导入 → 导入演出包 ZIP** 导入剧团发来的排练包；所有改动自动保存到本地应用储存库中。
+3. **按排练角色切换界面。** 导演/编舞进 **排戏**，演员进 **练戏**（走位排练、大字练歌、排练视频，也可手机扫码加入导演开启的**局域网同屏**），灯光/场控进 **控台**。
 
-*右上角 **⋯ → 界面语言** 可随时在 **简体中文、繁體中文、English、日本語、Español** 间切换；忘记某个按钮在哪时，点放大镜 **查找功能** 直接搜名字就能高亮指向它。*
+*右上角 **⋯ → 界面语言** 支持在 **简体中文、繁體中文、English、日本語、Español** 间即时切换；找不到某个功能时，点放大镜 **查找功能** 搜关键词即可直接高亮指向它。*
 
 ---
 
@@ -109,20 +124,20 @@
 
 ---
 
-## Desktop, Mobile & Offline Storage · 桌面端、移动端与离线储存
+## Offline Storage & Team Sync · 本地离线储存与排练室同屏
 
 ### English
 - **Transparent local library (`stagebook-library` v1):** Every show lives in clean, human-readable JSON files plus standard media folders (`manifest.json`, `shows/<id>/show.json`, `shows/<id>/songs/<id>/song.json`, `assets/`, and `backups/`).
   - **macOS Native App (`Stagebook.app`)**: Stored automatically under `~/Library/Application Support/Stagebook/Library/` (customizable anytime via **Storage manager**).
   - **Web / Offline HTML**: Uses browser local IndexedDB storage or a connected local disk folder, and exports portable **ZIP** or standalone single-file **HTML** shares with zero lock-in.
-- **Rehearsal Room LAN Sync (`局域网同屏`)**: The native desktop app can start a PIN-protected local Wi-Fi room with a scannable QR code so actors' phones and tablets follow blocking, lyrics, and audio live—no internet or external server required.
-- **Optional Git Sync**: Connect a Git repository in **Storage manager → Advanced** to version-control your blocking folders with your team.
+- **Rehearsal Room LAN Sync**: Start a PIN-protected local Wi-Fi room with a scannable QR code directly from the desktop App so actors' phones and tablets follow blocking, lyrics, and audio live—no internet or external server required.
+- **Optional Git Sync**: Connect a Git repository in **Storage manager → Advanced** to version-control your blocking folders with your creative team.
 
 ### 中文
 - **完全透明的本地文件夹储存格式（`stagebook-library` v1）：** 所有剧目都以清晰可读的标准结构存放，绝不加密锁死数据——根目录包含 `manifest.json`（总清单）、`shows/<剧目>/show.json`（舞台与角色）、`songs/<曲目>/song.json`（走位、歌词、编舞与卡点）、`assets/`（音频图片视频素材）以及 `backups/`（自动备份）。
   - **macOS 原生桌面版（`Stagebook.app`）**：默认自动保存在 `~/Library/Application Support/Stagebook/Library/`，可在左下角 **储存管理** 中一键打开访达或自定义储存目录。
   - **浏览器离线网页版**：支持浏览器本地离线库或直接连接电脑文件夹，随时导出便携 **ZIP 演出包** 或发给演员的单文件包。
-- **排练室局域网扫码同屏**：桌面端可一键开启带口令与二维码的局域网房间，排练现场演员用手机/平板扫码即可免安装同步查看走位、歌词与配乐，全程不走外网服务器。
+- **排练室局域网扫码同屏**：在桌面 App 里一键开启带口令与二维码的局域网房间，排练现场演员用手机/平板扫码即可免安装同步查看走位、歌词与配乐，全程不走外网服务器。
 - **可选 Git 版本同步**：在 **储存管理 → 高级** 中可按需关联 Git 仓库，方便主创团队协作备份。
 
 ---
@@ -132,9 +147,9 @@
 <details>
 <summary><strong>How do I open a ZIP someone sent me? · 收到别人发来的演出包 ZIP 怎么打开？</strong></summary>
 
-**English:** Open Stagebook and choose **⋯ → Import → Import production ZIP**, then pick the `.zip` file directly. Save your current work first if you have another production open.
+**English:** Open the Stagebook App (or HTML) and choose **⋯ → Import → Import production ZIP**, then pick the `.zip` file directly. Save your current work first if you have another production open.
 
-**中文：** 打开 Stagebook，点右上角 **⋯ → 导入 → 导入演出包 ZIP**，直接选中收到的 `.zip` 文件即可。如果当前正在编辑另一场演出，请先点保存。
+**中文：** 打开 Stagebook 应用（或网页版），点右上角 **⋯ → 导入 → 导入演出包 ZIP**，直接选中收到的 `.zip` 文件即可。如果当前正在编辑另一场演出，请先点保存。
 
 ![Open production dialog with the Import production ZIP button](docs/images/v10.1/import-production.jpg)
 
@@ -196,21 +211,21 @@
 
 ---
 
-## Build, Test & License · 本地构建、测试与开源协议
+## Build Apps, Test & License · 构建客户端、测试与开源协议
 
 ```bash
-# Build offline web app (dist/index.html & dist/Stagebook.html) / 构建离线网页版
-python3 build.py
-
-# Run all 38 automated test suites & package validator / 运行全部 38 组自动化测试与校验
-node scripts/check.cjs
-python3 validate.py dist
-
-# Build native macOS Stagebook.app & .dmg with smoke test / 构建原生 macOS 客户端与 DMG 并冒烟测试
+# 1. Build native macOS App & DMG with automated smoke test / 一键打包原生 macOS 客户端与 DMG 并自检
 python3 desktop/macos/build_macos.py --smoke-test
 
-# Stage mobile PWA / Capacitor web assets / 构建移动端资源
+# 2. Stage mobile PWA / Capacitor web app / 构建移动端 App 资源
 python3 mobile/build_mobile.py
+
+# 3. Build portable offline web edition (dist/Stagebook.html) / 构建便携离线单文件网页版
+python3 build.py
+
+# 4. Run all 38 automated test suites & package validator / 运行全部 38 组自动化测试与数据校验
+node scripts/check.cjs
+python3 validate.py dist
 ```
 
 **English:** See [docs/development.md](docs/development.md), [docs/quick-start.md](docs/quick-start.md), and [docs/data-and-privacy.md](docs/data-and-privacy.md). Stagebook is licensed under **[GPL-3.0-only](LICENSE)**. Imported music, lyrics, and production materials retain their own copyrights.
