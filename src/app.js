@@ -77,8 +77,8 @@ $('#interfaceLanguage').addEventListener('change',event=>setInterfaceLanguage(ev
 function fileSnapshot(){return{resources:new Map(resources),pending:new Map(pendingAssets),root:rootDir,snapshots:new Map(diskSnapshots),parent:typeof appRootDir==='undefined'?null:appRootDir};}
 function snapshot(){history.push(C.clone(lib));historyFiles.push(fileSnapshot());if(history.length>45){history.shift();historyFiles.shift();}future=[];futureFiles=[];$$('[data-action=undo]').forEach(b=>b.disabled=false);$$('[data-action=redo]').forEach(b=>b.disabled=true);}
 function mutate(fn,render=true){snapshot();fn();changed();if(render)renderAll();}
-function changed(){editVersion++;dirty=true;$('#saveState').textContent=tr('未保存');$('#saveState').classList.add('dirty');$$('[data-action=save]').forEach(b=>{b.textContent=tr('保存 ·');b.title=tr('有未保存修改');});clearTimeout(changed.timer);changed.timer=setTimeout(saveDraft,650);renderHandoff();}
-function clean(){dirty=false;$('#saveState').textContent=rootDir?tr('已保存到文件夹'):tr('已下载演出包');$('#saveState').classList.remove('dirty');$$('[data-action=save]').forEach(b=>{b.textContent=tr('保存');b.title=rootDir?tr('保存到 ')+rootDir.name:tr('下载演出包');});saveDraft();}
+function changed(){editVersion++;dirty=true;$('#saveState').textContent=tr('未保存');$('#saveState').classList.add('dirty');$$('[data-action=save]').forEach(b=>{b.textContent=tr('保存 ·');b.title=tr('有未保存修改');});clearTimeout(changed.timer);changed.timer=setTimeout(saveDraft,650);renderHandoff();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();}
+function clean(){dirty=false;$('#saveState').textContent=rootDir?tr('已保存到文件夹'):tr('已下载演出包');$('#saveState').classList.remove('dirty');$$('[data-action=save]').forEach(b=>{b.textContent=tr('保存');b.title=rootDir?tr('保存到 ')+rootDir.name:tr('下载演出包');});saveDraft();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();}
 function undo(redo=false){
  const geometryContext=['stage','wall','backstage','anchor'].includes(inspect.type)?{...inspect}:null;const routeContext=inspect.type==='move'?{id:inspect.id,node:selectedRouteNode&&{...selectedRouteNode}}:null;closeContextMenu(false);selectedRouteNode=null;lyricEditId=null;pause();const src=redo?future:history,dst=redo?history:future,srcFiles=redo?futureFiles:historyFiles,dstFiles=redo?historyFiles:futureFiles;if(!src.length)return;
  const oldTime=current,oldSong=showId+'/'+songId;
@@ -134,7 +134,7 @@ function renderAll(){
  $('#toolInitial').classList.toggle('selected',tool==='initial');$('#toolSelect').classList.toggle('selected',tool==='select');
  $('#stageHint').textContent=inspect.type==='move'&&!rehearsal?tr('点选经过点后按 Delete 删除 · 右键添加节点'):rehearsal?tr('选择你的角色，跟着音乐排练'):tool==='initial'?tr('拖动演员，摆好开场位置'):stagePhase==='start'?tr('正在查看起点 · 切到「落点」继续编排'):selected.length?tr('拖演员改位置 · 拖路线圆点改弯度'):tr('拖动演员摆位 · Shift 多选');
  issuesCache=C.issues(show(),song());$('#issuesButton').textContent=issuesCache.length?ui`${issuesCache.length} 处待检查`:tr('检查走台');$('#issuesButton').classList.toggle('warning',issuesCache.some(i=>i.level==='error'));
- renderLeft();renderStage();renderInspector();renderBottom();updateTransport();renderEditorBar();renderLyricsDock();renderHandoff();renderSinging();renderSongVideo();renderReminder();
+ renderLeft();renderStage();renderInspector();renderBottom();updateTransport();renderEditorBar();renderLyricsDock();renderHandoff();renderSinging();renderSongVideo();renderReminder();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();
 }
 function renderLeft(){
  const leftContent=$('#leftContent'),leftScroll=leftContent.scrollTop;

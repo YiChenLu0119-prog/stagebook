@@ -1,7 +1,13 @@
 # Generated app and release packages
 /dist/
 /release-build/
+/desktop/macos/build/
+/desktop/electron/out/
+/desktop/electron/dist/
+/desktop/electron/app-web/
 *.zip
+*.dmg
+*.app/
 
 # Local production files and personal media
 /private-productions/

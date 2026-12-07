@@ -85,7 +85,7 @@ async function parsePackage(map){
 }
 async function openDirectory(dir){
  let dataDir=dir,parent=null;if(await diskText(dir,'manifest.json')===null){try{dataDir=await dir.getDirectoryHandle('演出资料');parent=dir;}catch{throw Error(tr('请选择包含「走台本.html」和「演出资料」的完整文件夹。'));}}
- const parsed=await parsePackage(await walkDirectory(dataDir));saveSongVisit();pause();resetTransportLoop();snapshot();lib=parsed.library;restorePackageFocus(lib);rootDir=dataDir;appRootDir=parent;resources=parsed.resources;pendingAssets=new Map();diskSnapshots=parsed.snapshots;repairSelection();beginSongVisit();clean();renderAll();await loadAudio();if(lib!==parsed.library)return;renderAll();toast(tr('已打开 ')+dir.name+' · '+lib.shows.length+tr(' 场演出'));
+ const parsed=await parsePackage(await walkDirectory(dataDir));saveSongVisit();pause();resetTransportLoop();snapshot();lib=parsed.library;restorePackageFocus(lib);rootDir=dataDir;appRootDir=parent;resources=parsed.resources;pendingAssets=new Map();diskSnapshots=parsed.snapshots;repairSelection();beginSongVisit();clean();renderAll();if(typeof StagebookDesktopBridge!=='undefined'){StagebookDesktopBridge.recordDesktopRecent();StagebookDesktopBridge.syncDesktopState();}await loadAudio();if(lib!==parsed.library)return;renderAll();toast(tr('已打开 ')+dir.name+' · '+lib.shows.length+tr(' 场演出'));
 }
 async function importMap(map){if(dirty&&!await confirmAction(tr('导入将替换当前工作区。继续？')))return;const parsed=await parsePackage(map);saveSongVisit();pause();resetTransportLoop();snapshot();lib=parsed.library;restorePackageFocus(lib);resources=parsed.resources;rootDir=null;appRootDir=null;const mediaKeys=new Set(libraryMediaReferences(lib.shows).map(r=>r.key));pendingAssets=new Map([...resources].filter(([key,file])=>mediaKeys.has(key)&&typeof file?.arrayBuffer==='function'));diskSnapshots=new Map();repairSelection();beginSongVisit();changed();renderAll();closeModal();await loadAudio();if(lib!==parsed.library)return;renderAll();toast(tr('演出已导入；可以选择文件夹保存，或导出新演出包。'));}
 $('#folderInput').onchange=async e=>{try{const map=new Map();for(const f of e.target.files){const path=f.webkitRelativePath.split('/').slice(1).join('/');if(C.safePath(path))map.set(path,f);}await importMap(map);}catch(error){toast(error.message);}e.target.value='';};
@@ -115,7 +115,7 @@ async function saveFolder(){
   if(oldManifest){const stamp=new Date().toISOString().replace(/[:.]/g,'-');const existing=await walkDirectory(dir);for(const [path,h]of existing)if(path.endsWith('.json')&&!path.startsWith('backups/'))await writeDisk(dir,`backups/${stamp}/${path}`,await(await h.getFile()).text());}
   for(const [path,value]of files)if(typeof value!=='string')await writeDisk(dir,path,value);
   for(const [path,value]of files)if(typeof value==='string'&&path!=='manifest.json')await writeDisk(dir,path,value);if(parent){const entries=neatPackageFiles(canonical),html=entries.get('Stagebook.html')||entries.get('走台本.html'),name=await diskText(parent,'走台本.html')!==null?'走台本.html':entries.has('Stagebook.html')?'Stagebook.html':'走台本.html';await writeDisk(parent,name,html);}await writeDisk(dir,'manifest.json',files.get('manifest.json'));
-  rootDir=dir;appRootDir=parent;diskSnapshots=new Map([...files].filter(([k,v])=>k.endsWith('.json')&&typeof v==='string'&&!k.endsWith('schema.json')));resources=await walkDirectory(dir);for(const [key,file]of savedAssets)if(pendingAssets.get(key)===file)pendingAssets.delete(key);if(!missing.length&&revision===editVersion)clean();renderAll();toast(missing.length?tr('走台已保存，但缺少媒体文件。补齐后请重新保存。'):revision===editVersion?tr('已保存到 ')+dir.name:tr('文件已保存；保存期间的新修改仍需保存。'));
+  rootDir=dir;appRootDir=parent;diskSnapshots=new Map([...files].filter(([k,v])=>k.endsWith('.json')&&typeof v==='string'&&!k.endsWith('schema.json')));resources=await walkDirectory(dir);for(const [key,file]of savedAssets)if(pendingAssets.get(key)===file)pendingAssets.delete(key);if(!missing.length&&revision===editVersion)clean();renderAll();if(typeof StagebookDesktopBridge!=='undefined'){StagebookDesktopBridge.recordDesktopRecent();StagebookDesktopBridge.syncDesktopState();}toast(missing.length?tr('走台已保存，但缺少媒体文件。补齐后请重新保存。'):revision===editVersion?tr('已保存到 ')+dir.name:tr('文件已保存；保存期间的新修改仍需保存。'));
  }catch(e){if(e.name==='AbortError')toast(tr('未选择文件夹；仍可下载演出包保存。'));else throw e;}finally{folderSaving=false;}
 }
 async function reloadFolder(){
@@ -130,7 +130,7 @@ function exportDialog(){
 }
 function productionSnapshots(shows){return shows.flatMap(s=>[s,...(s.versions||[]).map(v=>v.snapshot)]);}
 
-function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+async function download(blob,name){if(typeof StagebookDesktopBridge!=='undefined'&&await StagebookDesktopBridge.desktopDownload(blob,name))return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 const crcTable=(()=>{const table=new Uint32Array(256);for(let i=0;i<256;i++){let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;table[i]=c>>>0;}return table;})();
 async function zipCrc32(blob){
  let crc=0xffffffff;
@@ -203,8 +203,8 @@ async function exportPackage(shows,options={}){
  if(options.archivedEdition)for(const s of snapshotShows){const v=options.archivedEdition;s.handoff={id:v.id,label:v.label||tr('未命名版本'),summary:v.summary,createdAt:v.createdAt,fingerprint:C.showFingerprint(s)};}
  try{const files=textFiles(snapshotShows),missing=[],mediaRefs=libraryMediaReferences(snapshotShows);for(const ref of mediaRefs){const f=await resourceFile(ref.key);if(f)files.set(ref.key,f);else missing.push(ref.label);}
   if(missing.length&&!await confirmAction(tr('以下媒体文件缺失：')+missing.join('、')+tr('。仍要下载不含这些文件的走台数据包吗？')))return;
-  toast(tr('正在打包，请稍候…'));await embedPackageAudio(files,files,mediaRefs);const blob=await makeZip(neatPackageFiles(files));const label=options.handoff||options.archivedEdition?'-'+snapshotShows[0].handoff.label+'-'+snapshotShows[0].handoff.id.slice(-6):'';download(blob,((shows.length===1?shows[0].title:tr('走台演出库'))+label).replace(/[\\/:*?"<>|]/g,'-')+'.zip');closeModal();if(options.handoff){snapshot();for(const shared of snapshotShows){const live=lib.shows.find(s=>s.id===shared.id);if(live)live.handoff=C.clone(shared.handoff);}changed();renderAll();}if(complete&&!missing.length&&!rootDir&&revision===editVersion)clean();toast(missing.length?tr('已下载走台数据，但缺少媒体文件。补齐后请重新保存。'):options.handoff?tr('分享包已下载，资料版次已记录。'):revision===editVersion?tr('演出包已下载，包含走台、歌词和已连接的音乐。'):tr('演出包已下载；打包期间的新修改仍需保存。'));
- }catch(e){toast(e.message);}finally{exporting=false;}
+  toast(tr('正在打包，请稍候…'));await embedPackageAudio(files,files,mediaRefs);const blob=await makeZip(neatPackageFiles(files));const label=options.handoff||options.archivedEdition?'-'+snapshotShows[0].handoff.label+'-'+snapshotShows[0].handoff.id.slice(-6):'';await download(blob,((shows.length===1?shows[0].title:tr('走台演出库'))+label).replace(/[\\/:*?"<>|]/g,'-')+'.zip');closeModal();if(options.handoff){snapshot();for(const shared of snapshotShows){const live=lib.shows.find(s=>s.id===shared.id);if(live)live.handoff=C.clone(shared.handoff);}changed();renderAll();}if(complete&&!missing.length&&!rootDir&&revision===editVersion)clean();toast(missing.length?tr('已下载走台数据，但缺少媒体文件。补齐后请重新保存。'):options.handoff?tr('分享包已下载，资料版次已记录。'):revision===editVersion?tr('演出包已下载，包含走台、歌词和已连接的音乐。'):tr('演出包已下载；打包期间的新修改仍需保存。'));
+ }catch(e){if(e?.name!=='AbortError')toast(e.message);}finally{exporting=false;}
 }
 $('#zipInput').onchange=async e=>{try{if(e.target.files[0])await importMap(await readZip(e.target.files[0]));}catch(error){toast(error.message);}e.target.value='';};
 function restorePackageFocus(data){const s=data.shows.find(s=>s.id===data.workspace?.showId),q=s?.songs.find(q=>q.id===data.workspace?.songId);if(s&&q){showId=s.id;songId=q.id;selected=[];prepareHumanScene();}}
@@ -228,7 +228,7 @@ async function boot(){
  catch(e){/* Draft recovery is optional; all explicit file operations remain available. */}
  await loadAudio();updateTransport();
 }
-window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(dirty&&!globalThis.StagebookDesktop){e.preventDefault();e.returnValue='';}});
 // Fit labels and time coordinates to the actual editing surfaces after layout changes.
 // Observing the containers also covers panel resize and lyrics visibility, not just window resize.
 if(typeof ResizeObserver==='function'){
