@@ -1,9 +1,9 @@
 /* Appearance is a browser preference, never production data. No network assets. */
 const appearancePalettes=[
- {id:'phantom',name:'剧院魅影',description:'墨黑 · 象牙 · 绯红',colors:['#19171b','#f1ecdf','#f39b9e']},
- {id:'rent',name:'吉屋出租',description:'黑白 · 海报红',colors:['#181818','#f7f4ef','#ff8d7e']},
- {id:'hamilton',name:'汉密尔顿',description:'墨黑 · 旧金',colors:['#1d1b17','#f1ecdf','#e8ba57']},
- {id:'evan',name:'致埃文·汉森',description:'午夜蓝 · 天蓝',colors:['#14212d','#f1ecdf','#8ed3f0']}
+ {id:'phantom',name:'剧院魅影',description:'墨黑 · 象牙 · 绯红',colors:['#161218','#f4eee0','#f29aa0']},
+ {id:'rent',name:'吉屋出租',description:'黑白 · 海报红',colors:['#141414','#f7f4ef','#ff8778']},
+ {id:'hamilton',name:'汉密尔顿',description:'墨黑 · 旧金',colors:['#1a1814','#f4eee0','#e8bc5c']},
+ {id:'evan',name:'致埃文·汉森',description:'午夜蓝 · 天蓝',colors:['#111d28','#f4eee0','#8cd4f2']}
 ];
 let appearance='hamilton';
 try{const saved=localStorage.getItem('stagebook-appearance');if(appearancePalettes.some(p=>p.id===saved))appearance=saved;}catch{}

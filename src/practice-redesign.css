@@ -1,36 +1,69 @@
 /* Reading takes priority over per-line controls during a run. */
 .singing-tools{padding:12px max(14px,calc((100% - 1020px)/2)) 10px;overflow:visible}
-.singing-title{gap:6px;flex-wrap:nowrap;margin-bottom:8px}
+.singing-title{gap:7px;flex-wrap:nowrap;margin-bottom:8px}
 .singing-title label{min-width:0;flex:1}
-.singing-title label select{max-width:100%;text-overflow:ellipsis}
+.singing-title label select{max-width:100%;text-overflow:ellipsis;padding:6px 10px}
 .singing-title button{flex:none}
-.singing-title .practice-close,.singing-options .singing-preferences{
- display:inline-grid;place-items:center;min-width:36px;min-height:36px;padding-inline:6px;font-size:17px
+#singVocalMode{
+ border:1px solid var(--accent-border);background:var(--accent-soft);color:var(--gold);
+ font-weight:600;padding-inline:12px
 }
-.singing-options{gap:5px 8px}
-.singing-options .singing-preferences{margin-inline-start:auto;color:var(--muted)}
-.singing-line-nav{display:inline-flex;gap:2px}
+#singVocalMode:hover{background:color-mix(in srgb,var(--gold) 24%,transparent)}
+#singVocalMode[aria-pressed="true"]{background:var(--gold);color:var(--accent-ink);border-color:var(--gold)}
+.singing-title .practice-close,.singing-options .singing-preferences{
+ display:inline-grid;place-items:center;min-width:34px;min-height:34px;padding-inline:6px;font-size:17px
+}
+.singing-options{gap:6px 8px}
+.singing-options button{border:1px solid var(--hairline);background:var(--desk);padding-inline:10px}
+.singing-options button:hover{border-color:var(--accent-border)}
+.singing-options .sing-role-button{border-color:var(--accent-border);background:var(--accent-soft);font-weight:600}
+.singing-options .singing-preferences{margin-inline-start:auto;color:var(--muted);border-color:transparent;background:transparent}
+.singing-line-nav{display:inline-flex;gap:3px}
 .singing-line-nav button{min-width:34px;padding-inline:6px}
 #singingFollow[hidden]{display:none}
-.singing-context{padding:9px max(15px,calc((100% - 920px)/2));min-height:0}
-.sing-line{padding-block:12px 15px;margin-block-end:9px}
-.sing-line-head{gap:8px;margin-bottom:2px;min-height:29px;flex-wrap:nowrap}
-.sing-line-actions{display:none;margin-inline-start:auto}
+.singing-context{padding:9px max(15px,calc((100% - 920px)/2));min-height:0;font-size:12.5px}
+.sing-line{
+ padding:13px 18px 16px;margin-block-end:10px;border-radius:10px;
+ border:1px solid transparent;border-left:3px solid transparent;
+ background:color-mix(in srgb,var(--surface) 58%,transparent)
+}
+.sing-line:hover{background:color-mix(in srgb,var(--surface) 92%,transparent);border-color:var(--hairline)}
+.sing-line.my-line{border-left-color:color-mix(in srgb,var(--gold) 45%,transparent)}
+.sing-line.active{
+ background:var(--raised);border-color:var(--hairline);border-left-color:var(--gold);
+ box-shadow:0 6px 20px #0003
+}
+.sing-line-head{gap:8px;margin-bottom:4px;min-height:29px;flex-wrap:nowrap}
+.sing-line-badge{
+ font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;
+ background:var(--accent-soft);color:var(--gold);border:1px solid var(--accent-border)
+}
+.sing-line-actions{display:none;margin-inline-start:auto;gap:4px}
 .sing-line:is(.active,:hover,:focus-within) .sing-line-actions{display:flex;opacity:1}
-.sing-line-options{padding:2px 6px;min-width:30px;min-height:28px;color:var(--muted);margin-inline-start:auto;letter-spacing:1px}
+.sing-line-actions button{border:1px solid var(--hairline);border-radius:6px;background:var(--desk)}
+.sing-line-options{padding:2px 6px;min-width:30px;min-height:28px;color:var(--muted);margin-inline-start:auto;letter-spacing:1px;border-radius:6px}
 .sing-line-actions+.sing-line-options{margin-inline-start:auto}
 .sing-line:is(.active,:hover,:focus-within) .sing-line-actions+.sing-line-options{margin-inline-start:0}
 .singing-playing .sing-line-actions,.singing-playing .sing-line-options{visibility:hidden}
 .singing-playing .sing-line:is(:hover,:focus-within) :is(.sing-line-actions,.sing-line-options){visibility:visible}
 .sing-line-badge:empty{display:none}
 .sing-line-text{line-height:1.48}
+.sing-attribution{
+ display:inline-block;margin-top:8px;padding:2px 8px;border-radius:999px;
+ background:var(--desk);border:1px solid var(--hairline);font-size:11px;color:var(--muted)
+}
+.sing-personal-note{
+ display:block;margin-top:9px;padding:7px 10px;border-radius:7px;
+ background:var(--accent-soft);border-left:2.5px solid var(--gold);
+ font-size:12.5px;line-height:1.45;color:var(--text)
+}
 .practice-line-excerpt{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:600px){
  .singing-tools{padding:9px 10px}
  .singing-title label select{width:100%;min-width:0}
- .singing-title button,.singing-options button{padding-inline:6px}
- .sing-line-actions{font-size:11px;gap:2px}
- .sing-line-actions button,.sing-line-options{padding-inline:4px}
+ .singing-title button,.singing-options button{padding-inline:7px}
+ .sing-line-actions{font-size:11px;gap:3px}
+ .sing-line-actions button,.sing-line-options{padding-inline:5px}
  .singing-options .sing-role-button{max-width:min(44vw,210px)}
 }
 
@@ -48,10 +81,30 @@
 #workspace.singing-presentation .vocal-workspace{display:block}
 #workspace.singing-presentation::backdrop{background:var(--bg)}
 #workspace.singing-presentation .singing-context{padding-block:4px}
-#singingFullscreen{min-width:36px;padding-inline:6px;font-size:17px;line-height:1}
-.vocal-index{border-inline-end:1px solid var(--line);padding-inline-end:12px}
-.vocal-index .vocal-passage{border-color:transparent;background:transparent}
+#singingFullscreen{min-width:34px;padding-inline:6px;font-size:17px;line-height:1}
+
+/* Harmony practice studio polish */
+.vocal-index{border-inline-end:1px solid var(--hairline);padding-inline-end:14px}
+.vocal-index .vocal-passage{border-color:transparent;background:transparent;border-radius:8px;transition:background-color var(--motion-fast),border-color var(--motion-fast)}
 .vocal-index .vocal-passage:hover{background:var(--raised)}
-.vocal-index .vocal-passage[aria-current="true"]{border-color:var(--line);background:var(--accent-soft)}
-.vocal-controls{background:var(--desk)}
+.vocal-index .vocal-passage[aria-current="true"]{border-color:var(--accent-border);background:var(--accent-soft);color:var(--text)}
+.vocal-controls{
+ background:color-mix(in srgb,var(--surface) 92%,var(--desk));
+ padding:12px 14px 14px;border:1px solid var(--hairline);border-radius:11px;
+ margin-bottom:16px;box-shadow:0 8px 24px #0004
+}
+.vocal-player button{border-radius:7px}
+#vocalRunButton{border:1px solid var(--hairline);background:var(--desk)}
+#vocalRunButton:hover{border-color:var(--accent-border);color:var(--gold)}
+.vocal-system{
+ margin:0 0 14px;padding:8px 10px 10px;border-radius:10px;
+ background:color-mix(in srgb,var(--surface) 55%,transparent);border:1px solid var(--hairline)
+}
+.vocal-bar-number{border-radius:4px;font-variant-numeric:tabular-nums}
+.vocal-note{border-radius:6px;transition:background-color var(--motion-fast)}
+.vocal-note:hover{background:color-mix(in srgb,var(--raised) 70%,transparent)}
+.vocal-note.is-sounding{
+ background:color-mix(in srgb,var(--gold) 15%,transparent);
+ box-shadow:inset 0 0 0 1px var(--accent-border);color:var(--gold)
+}
 @media(max-width:680px){.vocal-index{border:0;padding-inline-end:0}}

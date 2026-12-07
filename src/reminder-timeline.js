@@ -1,5 +1,5 @@
 /* Point cues share the blocking timeline's ruler, playhead and zoom conventions. */
-const REMINDER_INSET=16;
+const REMINDER_INSET=22;
 const reminderRail=$('#reminderRail'),reminderTrack=$('#reminderTrack'),reminderClips=$('#reminderClips');
 const reminderHead=$('#reminderPlayhead'),reminderHandle=$('#reminderSeek');
 let reminderRailZoom=1,reminderRailSong='',reminderRailDrag=null,reminderRailGesture=null;
@@ -20,18 +20,18 @@ function renderReminderRail(duration=reminderPlaybackEnd()){
  reminderClips.innerHTML=reminderTimeline.map(({cue,at},index)=>{
   const x=reminderRailX(at),next=reminderTimeline[index+1];
   const room=next?(next.at-at)*reminderRailScale:trackWidth-x;
-  const clipWidth=Math.max(26,Math.min(112,room-5,trackWidth-x));
-  const left=x-13;
-  let row=rows.findIndex(end=>end+4<=left);
+  const clipWidth=Math.max(28,Math.min(136,room-6,trackWidth-x));
+  const left=x-14;
+  let row=rows.findIndex(end=>end+5<=left);
   if(row<0)row=rows.length;
   rows[row]=left+clipWidth;
   const label=fmt(at)+' · '+cue.text,linked=cue.lyricId&&song().lyrics.some(line=>line.id===cue.lyricId);
   return '<button type="button" class="cuebar reminder-clip'+(linked?' lyric-linked':'')+'" data-reminder-cue="'+esc(cue.id)+
    '" data-action="reminder-select:'+esc(cue.id)+'" title="'+esc(label+(linked?' · '+tr('吸附歌词'):''))+
-   '" aria-label="'+esc(label)+'" aria-keyshortcuts="F2" style="left:'+left+'px;top:'+(row*29+3)+'px;width:'+clipWidth+'px">'+
+   '" aria-label="'+esc(label)+'" aria-keyshortcuts="F2" style="left:'+left+'px;top:'+(row*34+4)+'px;width:'+clipWidth+'px">'+
    (clipWidth>=55?'<span>'+esc(cue.text)+'</span>':'<span aria-hidden="true">◆</span>')+'</button>';
  }).join('');
- reminderClips.style.height=Math.max(31,rows.length*29+3)+'px';
+ reminderClips.style.height=Math.max(36,rows.length*34+4)+'px';
  positionReminderPlayhead(duration);updateReminderClipSelection();
 }
 function reminderRailX(at){return REMINDER_INSET+at*reminderRailScale;}
@@ -121,7 +121,7 @@ function moveReminderRail(event,drag){
  const linked=item.cue.lyricId&&reminderLines.some(line=>line.id===item.cue.lyricId);
  const target=reminderDragTarget(at,linked);
  drag.target=target;
- clip.style.left=(reminderRailX(target.at)-13)+'px';
+ clip.style.left=(reminderRailX(target.at)-14)+'px';
  clip.classList.add('active');
  seek(target.at,{preview:true});
 }

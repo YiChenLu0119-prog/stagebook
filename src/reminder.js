@@ -173,8 +173,13 @@ function updateReminderLyrics(immediate=false){
   row.classList.toggle('active',on);row.setAttribute('aria-current',String(on));
  });
  if(reminderFollow&&rows[index]){
-  reminderLyrics.style.setProperty('--lyric-edge',reminderLyrics.clientHeight/2+'px');
-  centerLyricRow(reminderLyrics,rows[index],immediate);
+  if(!playing&&current===0&&index===0){
+   reminderLyrics.style.setProperty('--lyric-edge','0px');
+   reminderLyrics.scrollTop=0;
+  }else{
+   reminderLyrics.style.setProperty('--lyric-edge',reminderLyrics.clientHeight/2+'px');
+   centerLyricRow(reminderLyrics,rows[index],immediate);
+  }
  }
 }
 function renderReminderFollow(){

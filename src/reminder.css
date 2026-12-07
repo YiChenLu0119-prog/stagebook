@@ -61,8 +61,8 @@ body:has(.reminder-viewport) > :is(.topbar,.workspacebar){visibility:hidden}
 }
 .reminder-line time{font-size:12px;font-variant-numeric:tabular-nums}
 .reminder-line.active{border-left-color:var(--gold);background:var(--selected-bg,#f2c08018);color:var(--text);font-weight:650}
-.reminder-cue-controls{display:flex;align-items:center;gap:4px;min-width:0;max-width:100%;flex-wrap:wrap}
-#reminderCuePicker{width:min(15rem,100%);min-width:0;text-overflow:ellipsis}
+.reminder-cue-controls{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%;flex-wrap:nowrap}
+#reminderCuePicker{width:15rem;max-width:100%;min-width:110px;flex:0 1 15rem;text-overflow:ellipsis}
 .reminder-transport output{font-variant-numeric:tabular-nums;white-space:nowrap}
 .reminder-navigation{display:flex;align-items:center;gap:2px}
 .reminder-navigation button{min-width:36px;padding-inline:5px}

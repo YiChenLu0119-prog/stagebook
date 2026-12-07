@@ -31,7 +31,10 @@ function renderTimeline(){
  };
  html+=tr('<div class="lane"><div class="lanename">走台步骤</div><div class="lanetrack" data-seek="true">')+events.map(e=>clip(e,null,'#8b7046')).join('')+'</div></div>';
  const entities=activeEntities(),selection=!rehearsal&&timelineSelectedOnly?entities.filter(en=>selected.includes(en.id)):[];
- for(const en of selection.length?selection:entities)html+=`<div class="lane"><div class="lanename" data-entity="${esc(en.id)}" title="${esc(en.name)}">${esc(en.label)} · ${esc(en.name)}</div><div class="lanetrack" data-seek="true">`+events.flatMap(e=>e.cue.moves.filter(m=>m.entityId===en.id).map(m=>clip(e,m,safeColor(en.color)))).join('')+'</div></div>';
+ for(const en of selection.length?selection:entities){
+  const isFocus=rehearsal?en.id===focusActor:selected.includes(en.id),isProp=show().props.some(p=>p.id===en.id);
+  html+=`<div class="lane${isFocus?' focus-actor':''}"><div class="lanename" data-entity="${esc(en.id)}" title="${esc(en.name)}"><span class="lane-dot${isProp?' prop':''}" style="background:${safeColor(en.color)}" aria-hidden="true"></span><span class="lane-title">${esc(en.label)} · ${esc(en.name)}</span></div><div class="lanetrack" data-seek="true">`+events.flatMap(e=>e.cue.moves.filter(m=>m.entityId===en.id).map(m=>clip(e,m,safeColor(en.color)))).join('')+'</div></div>';
+ }
  const scrubLabel=esc(tr('拖动播放指针'));
  html+=`<div class="playhead" id="playhead"><button type="button" class="playhead-handle" data-scrub-handle role="slider" aria-label="${scrubLabel}" title="${scrubLabel}" aria-valuemin="0"></button></div></div>`;
  viewport.innerHTML=html;viewport.scrollLeft=scrollLeft;viewport.scrollTop=scrollTop;
