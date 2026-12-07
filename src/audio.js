@@ -142,6 +142,7 @@ function renderAudioStatus(){
  const ready=audioPlayable(),failed=['missing','error'].includes(audioState),loading=audioState==='loading',name=song()?.audio?.originalName||tr('音乐');
  $('#audioButton').textContent=audioImportBusy?tr('检查音乐中…'):loading?tr('音乐读取中…'):ready?tr('更换音乐'):song()?.audio?tr('连接音乐'):tr('导入音乐');$('#audioButton').disabled=audioImportBusy;$('#audioButton').title=name;
  $('#audioButton').classList.toggle('warning',failed);$('#audioStatus').classList.toggle('warning',failed);$('#audioStatus').textContent=audioImportBusy?tr('正在检查新音乐'):loading?tr('音乐读取中'):ready?(audioSilentMode&&playing?tr('静音走台'):tr('♫ 音乐已就绪')):song()?.audio?tr('音乐未连接'):tr('无音乐');
+ $('.transport')?.classList.toggle('audio-ready',ready);
  $('#audioFeedback').classList.toggle('hidden',!failed&&!loading);$('#audioFeedbackText').textContent=loading?tr('正在读取音乐，完成后即可播放。'):audioError;
  $('#audioRetry').classList.toggle('hidden',!failed);$('#audioConnect').classList.toggle('hidden',!failed);$('#audioSilent').classList.toggle('hidden',!failed);
 }

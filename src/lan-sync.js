@@ -1168,6 +1168,7 @@
       } else if (song()?.castIds?.length && !song().castIds.includes(focusActor)) {
         focusActor = song().castIds[0];
       }
+      if (focusActor && typeof syncCastRoleToSinging === 'function') syncCastRoleToSinging(focusActor);
       renderAll();
     }
     syncClientMeta(true);
@@ -1522,13 +1523,24 @@
       </section>`;
     }
 
+    const shareSection = `<section class="team-card">
+      <div class="team-card-head"><h3>${esc(tr('打包发给剧团成员'))}</h3></div>
+      <p class="muted" style="margin:0">${esc(tr('导出最新版排练包（含走台、伴奏、歌词与排练视频），发到微信群或隔空投送，演员手机电脑点开即看。'))}</p>
+      <button id="teamExportShare" class="gold">${esc(tr('发给演员（导出新版排练包）'))}</button>
+    </section>`;
+
     const cloudSection = `<section class="team-card">
       <div class="team-card-head"><h3>${esc(tr('iCloud Drive / OneDrive / Dropbox 共享文件夹同步'))}</h3></div>
       <p class="muted" style="margin:0">${esc(tr('把 Stagebook 应用储存位置设置到团队共享的云盘文件夹，即可通过系统云盘自动在多台电脑间同步演出资料。'))}</p>
       <button id="teamOpenStorage">${esc(tr('去设置共享储存位置'))}</button>
     </section>`;
 
-    return gitSection + cloudSection;
+    const advancedGit = `<details class="advanced-details" id="teamGitAdvanced" ${gitStatus?.isRepo ? 'open' : ''}>
+      <summary>${esc(tr('高级：Git / GitHub 仓库同步（适合懂代码的团队）'))}</summary>
+      <div style="margin-top:10px">${gitSection}</div>
+    </details>`;
+
+    return shareSection + cloudSection + advancedGit;
   }
 
   function bindTeamModalEvents() {
@@ -1692,6 +1704,9 @@
         gitBusy = false;
       }
     });
+    $('#teamExportShare')?.addEventListener('click', () => {
+      if (typeof exportDialog === 'function') exportDialog();
+    });
     $('#teamOpenStorage')?.addEventListener('click', async () => {
       if (typeof StagebookStorage !== 'undefined' && StagebookStorage.storageManagerDialog) {
         await StagebookStorage.storageManagerDialog();
@@ -1741,7 +1756,7 @@
     const bodyHTML = `<div id="teamSyncModal" class="team-modal">
       <div class="team-tabs" role="tablist">
         <button type="button" role="tab" data-team-tab="lan" aria-selected="${activeTeamTab === 'lan'}" class="${activeTeamTab === 'lan' ? 'selected' : ''}">${esc(tr('局域网排练房'))}</button>
-        <button type="button" role="tab" data-team-tab="git" aria-selected="${activeTeamTab === 'git'}" class="${activeTeamTab === 'git' ? 'selected' : ''}">${esc(tr('团队仓库 / 云盘'))}</button>
+        <button type="button" role="tab" data-team-tab="git" aria-selected="${activeTeamTab === 'git'}" class="${activeTeamTab === 'git' ? 'selected' : ''}">${esc(tr('云盘与备份同步'))}</button>
       </div>
       ${activeTeamTab === 'lan' ? renderLanTabHTML() : renderGitTabHTML(gitStatus, gitError)}
     </div>`;

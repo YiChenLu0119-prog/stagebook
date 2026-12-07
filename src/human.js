@@ -1,5 +1,6 @@
 /* Human editing tools. Preferences stay in the UI; the v1 show format is unchanged. */
 let stagePhase='end',showGhosts=true,snapToGrid=false,linkNext=true,formationClipboard=null;
+const emptyCoachDismissed=new Set();
 const humanLiveFields=new WeakSet();
 const prettyCoordinate=n=>Math.round(n*100)/100;
 const selectedEvent=()=>C.events(song()).find(e=>e.cue.id===selectedCue);
@@ -66,7 +67,25 @@ function renderStepCards(){
  if(selectedCue){const card=$$('[data-human-step]').find(n=>n.dataset.humanStep===selectedCue);if(card){const parent=$('#bottomContent');if(card.offsetLeft<parent.scrollLeft||card.offsetLeft+card.offsetWidth>parent.scrollLeft+parent.clientWidth)parent.scrollLeft=Math.max(0,card.offsetLeft-20);}}
 }
 function humanPositionFields(p){const label=tool==='initial'?tr('起始'):tr('落点');return `<div class="two"><label class="field"><span>${label} X</span><input type="number" step="0.1" data-human-coordinate="x" value="${prettyCoordinate(p?.x??0)}"></label><label class="field"><span>${label} Y</span><input type="number" step="0.1" data-human-coordinate="y" value="${prettyCoordinate(p?.y??0)}"></label></div>`;}
-function selectionTools(){return ui`<div class="selection-actions"><button data-action="human-align-horizontal">排成横排</button><button data-action="human-align-vertical">排成竖排</button><button data-action="human-space-horizontal" ${selected.length<3?'disabled':''}>横向等距</button><button data-action="human-space-vertical" ${selected.length<3?'disabled':''}>纵向等距</button></div><p class="footer-note">拖动其中一人，可整体移动。方向键微调；加 Shift 移动 5 格。</p>`;}
+function selectionTools(){return ui`<div class="selection-actions"><button data-action="human-align-horizontal">排成横排</button><button data-action="human-align-vertical">排成竖排</button><button data-action="human-align-arc" ${selected.length<3?'disabled':''}>排成弧线</button><button data-action="human-mirror-horizontal">左右镜像</button><button data-action="human-space-horizontal" ${selected.length<3?'disabled':''}>横向等距</button><button data-action="human-space-vertical" ${selected.length<3?'disabled':''}>纵向等距</button></div><p class="footer-note">拖动其中一人，可整体移动。方向键微调；加 Shift 移动 5 格。</p>`;}
+function renderStageFormationBar(){
+ const bar=$('#stageFormationBar');if(!bar)return;
+ const visible=!rehearsal&&!playing&&!singing&&!songVideoOpen&&!reminderOpen&&selected.length>=2&&(tool==='initial'||Boolean(selectedEvent()));
+ bar.classList.toggle('hidden',!visible);
+ if(!visible){if(bar.innerHTML)bar.innerHTML='';return;}
+ const html=ui`<span class="formation-count">已选 ${selected.length} 人</span><button data-action="human-align-horizontal">排成横排</button><button data-action="human-align-vertical">排成竖排</button><button data-action="human-align-arc" ${selected.length<3?'disabled':''}>排成弧线</button><button data-action="human-space-horizontal" ${selected.length<3?'disabled':''}>横向等距</button><button data-action="human-mirror-horizontal">左右镜像</button>`;
+ if(bar.innerHTML!==html)bar.innerHTML=html;
+}
+function renderEmptySongCoach(){
+ const coach=$('#emptySongCoach');if(!coach)return;
+ const q=song(),key=showId+'/'+songId;
+ const visible=Boolean(q)&&q.cues.length===0&&!rehearsal&&!playing&&!singing&&!songVideoOpen&&!reminderOpen&&selected.length<2&&!emptyCoachDismissed.has(key);
+ coach.classList.toggle('hidden',!visible);
+ if(!visible){if(coach.innerHTML)coach.innerHTML='';return;}
+ const hasAudio=Boolean(q.audio),onInitial=tool==='initial';
+ const html=ui`<div class="empty-song-coach-head"><strong>三步开始排这首歌</strong><button type="button" data-action="human-dismiss-coach" aria-label="收起新手引导" title="收起">×</button></div><div class="empty-song-steps"><button type="button" class="empty-song-step ${hasAudio?'done':''}" data-action="audio"><b>${hasAudio?'✓ ':'① '}导入伴奏 MP3</b><small>${hasAudio?tr('音乐已添加，可随时更换'):tr('没有音乐也可以直接排')}</small></button><button type="button" class="empty-song-step ${onInitial?'done':''}" data-action="tool-initial"><b>${onInitial?'✓ ':'② '}摆好开场站位</b><small>拖舞台圆点放好开场位置</small></button><button type="button" class="empty-song-step" data-action="human-next-step"><b>③ 添加第一步走台</b><small>点这里开始编排第一个动作</small></button></div>`;
+ if(coach.innerHTML!==html)coach.innerHTML=html;
+}
 function renderHumanInspector(){
  if(rehearsal)return false;
  if(tool==='initial'&&inspect.type==='song'){
@@ -88,7 +107,7 @@ function renderHumanInspector(){
  $('#inspectorTitle').textContent=initial?tr('起始站位与角色'):tr('本步行动');
  let html=`<div class="human-inspector-title"><span class="entitydot" style="background:${safeColor(en.color)}">${esc(en.label)}</span><h2>${esc(en.name)}</h2><p>${initial?tr('走台开始前的位置'):e?esc(e.cue.title):tr('先选择一个步骤')}</p></div>`;
  if(initial||e){
-  html+=ui`<div class="movement-summary">${!initial?tr('落点 · '):''}${esc(stageRegion(p))}${!initial&&stagePhase!=='end'?tr('<button data-action="human-end">查看落点</button>'):''}</div><div class="nudge-controls"><span>微调</span><button data-action="human-nudge-left" aria-label="向画面左侧微调">←</button><button data-action="human-nudge-up" aria-label="向画面上方微调">↑</button><button data-action="human-nudge-down" aria-label="向画面下方微调">↓</button><button data-action="human-nudge-right" aria-label="向画面右侧微调">→</button></div>`;
+  html+=ui`<div class="movement-summary">${!initial?tr('落点 · '):''}${esc(stageRegion(p))}${!initial&&stagePhase!=='end'?tr('<button data-action="human-end">查看落点</button>'):''}</div>`;
   const blocked=!initial&&m&&blockedRoute(m.points);
   if(initial)html+=ui`<p class="context-tip">在舞台上拖动这个角色，设置开场位置。</p>`;
   else{
@@ -96,12 +115,13 @@ function renderHumanInspector(){
    const isPoly=Boolean(m&&m.points.length>2&&!isCurve);
    const isStraight=Boolean(m&&m.points.length===2&&!isCurve);
    const route=ui`<div class="route-choice"><button data-action="human-straight" class="${isStraight?'selected':''}">直走</button><button data-action="human-polyline" class="${isPoly?'selected':''}">折线</button><button data-action="human-curve" class="${isCurve?'selected':''}">绕弯</button><button data-action="human-route" ${!m?'disabled':''}>路径节点</button></div>${isPoly?ui`<div class="polyline-tools"><button class="tiny" data-action="human-add-corner">＋ 加锐角拐点</button><span class="muted">拖舞台菱形点改角度，双击线段可加拐点</span></div>`:''}`;
-   html+=ui`<div class="inspector-movement"><label class="field"><span>这一步怎么做</span><textarea aria-label="本步动作备注" data-human-note="${esc(en.id)}" data-human-cue="${esc(e.cue.id)}" placeholder="例如：慢慢走到中间，先看 Burr，再转向观众。">${esc(m?.notes||'')}</textarea></label>${moveTimingFields(en,e,m)}${route}${blocked?gateRouteFields(m):''}${linkedStepNotes(en.id,e)}</div>`;
+   html+=ui`<div class="inspector-movement">${route}<label class="field"><span>这一步怎么做</span><textarea aria-label="本步动作备注" data-human-note="${esc(en.id)}" data-human-cue="${esc(e.cue.id)}" placeholder="例如：慢慢走到中间，先看 Burr，再转向观众。">${esc(m?.notes||'')}</textarea></label>${moveTimingFields(en,e,m)}${blocked?gateRouteFields(m):''}${linkedStepNotes(en.id,e)}</div>`;
   }
-  const position=ui`${!initial?ui`<button class="full" data-action="human-reset-move" ${!m?'disabled':''}>回到上一步的位置</button>`:''}
+  const nudge=ui`<div class="nudge-controls"><span>微调</span><button data-action="human-nudge-left" aria-label="向画面左侧微调">←</button><button data-action="human-nudge-up" aria-label="向画面上方微调">↑</button><button data-action="human-nudge-down" aria-label="向画面下方微调">↓</button><button data-action="human-nudge-right" aria-label="向画面右侧微调">→</button></div>`;
+  const position=ui`${nudge}${!initial?ui`<button class="full" data-action="human-reset-move" ${!m?'disabled':''}>回到上一步的位置</button>`:''}
    <div class="zone-picker"><label class="field"><span>舞台区域 · 按观众视角</span><select id="stageZone">${stageZones().map(z=>`<option value="${z.key}">${z.name}</option>`).join('')}</select></label><button data-action="human-place" class="outline">移到这里</button></div>
    <label class="field"><span>已有标记 / 出入口</span><select id="humanAnchor"><option value="">选择标记或出入口…</option>${show().stage.anchors.map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>${humanPositionFields(p)}${m&&!initial&&!blocked?gateRouteFields(m):''}`;
-  html+=inspectorDisclosure('actor-position',tr('移到指定位置 / 更多'),position);
+  html+=inspectorDisclosure('actor-position',tr('移到指定位置与微调'),position);
   if(!initial)html+=inspectorDisclosure('actor-media',tr('本步图片与视频'),stepMediaSection(e.cue));
  }
  const profile=field(tr('角色／道具名称'),'name',en.name)+ui`<div class="two">${field(tr('短标签'),'label',en.label)}${field(tr('颜色'),'color',en.color,'color')}</div><div class="two">${field(tr('起始 X'),'initial.x',song().initial[en.id]?.x,'number','step="0.1"')}${field(tr('起始 Y'),'initial.y',song().initial[en.id]?.y,'number','step="0.1"')}</div>${notesField(en)}<button class="full" data-action="entity-records">${tr(isProp?'查看这个道具的全部记录':'查看这个角色的全部记录')}</button><button class="danger full" data-action="delete-entity">从演出删除对象</button>`;
@@ -126,9 +146,28 @@ function moveSelection(dx,dy){
 function alignSelection(kind){
  const positions=editablePositions();if(!positions||selected.length<2)return;
  const a=rotation*Math.PI/180,c=Math.cos(a),s=Math.sin(a),points=Object.entries(positions).map(([id,p])=>({id,x:p.x*c-p.y*s,y:p.x*s+p.y*c}));
- const horizontal=kind.endsWith('horizontal'),axis=kind.startsWith('space')?(horizontal?'x':'y'):(horizontal?'y':'x');
- if(kind.startsWith('space')){if(points.length<3)return;points.sort((a,b)=>a[axis]-b[axis]);const min=points[0][axis],max=points.at(-1)[axis];points.forEach((p,i)=>p[axis]=min+(max-min)*i/(points.length-1));}
- else{const average=points.reduce((n,p)=>n+p[axis],0)/points.length;points.forEach(p=>p[axis]=average);}
+ if(kind==='align-arc'){
+  if(points.length<3)return;
+  points.sort((p,q)=>p.x-q.x||p.y-q.y);
+  let xMin=points[0].x,xMax=points.at(-1).x;
+  const cx=points.reduce((n,p)=>n+p.x,0)/points.length,cy=points.reduce((n,p)=>n+p.y,0)/points.length;
+  if(xMax-xMin<10){const half=Math.min(48,Math.max(18,points.length*9));xMin=cx-half;xMax=cx+half;}
+  const depth=Math.min(28,Math.max(9,(xMax-xMin)*0.24));
+  const audVec={south:[0,1],north:[0,-1],east:[1,0],west:[-1,0]}[show().stage.audience||'south']||[0,1];
+  const audY=audVec[0]*s+audVec[1]*c;
+  const dir=audY>=0?-1:1; // Bow gently upstage (away from audience) for classic theatre sightlines
+  points.forEach((p,i)=>{
+   const frac=i/(points.length-1),u=frac*2-1;
+   p.x=xMin+(xMax-xMin)*frac;
+   p.y=cy+dir*((1-u*u)-0.45)*depth;
+  });
+ }else if(kind==='mirror-horizontal'){
+  points.forEach(p=>{p.x=-p.x;});
+ }else{
+  const horizontal=kind.endsWith('horizontal'),axis=kind.startsWith('space')?(horizontal?'x':'y'):(horizontal?'y':'x');
+  if(kind.startsWith('space')){if(points.length<3)return;points.sort((a,b)=>a[axis]-b[axis]);const min=points[0][axis],max=points.at(-1)[axis];points.forEach((p,i)=>p[axis]=min+(max-min)*i/(points.length-1));}
+  else{const average=points.reduce((n,p)=>n+p[axis],0)/points.length;points.forEach(p=>p[axis]=average);}
+ }
  for(const p of points)positions[p.id]={x:Math.round((p.x*c+p.y*s)*10)/10,y:Math.round((-p.x*s+p.y*c)*10)/10};
  snapshot();applyPositions(positions);renderAll();toast(tr('已调整站位；⌘Z 可撤销。'));
 }
@@ -253,7 +292,8 @@ async function humanAction(a){
  case 'human-copy':{const ids=selected.length?selected:activeEntities().map(en=>en.id);formationClipboard={};for(const id of ids){const p=viewPosition(id);if(p)formationClipboard[id]={x:p.x,y:p.y};}renderEditorBar();toast(tr('已复制 ')+Object.keys(formationClipboard).length+tr(' 个对象的站位，可切换步骤后粘贴。'));break;}
  case 'human-paste':{if(!canEdit()||!formationClipboard)break;const ids=new Set(activeEntities().map(en=>en.id)),positions=Object.fromEntries(Object.entries(formationClipboard).filter(([id])=>ids.has(id)));if(!Object.keys(positions).length){toast(tr('本曲目没有相同的角色／道具。'));break;}if(tool!=='initial'&&!e){toast(tr('先选择一个走台步骤。'));break;}snapshot();applyPositions(positions);selected=Object.keys(positions);inspect={type:selected.length>1?'group':'entity',id:selected[0]};renderAll();toast(tr('已粘贴站位，角色备注保持原样。'));break;}
  case 'human-clear':selected=[];inspect={type:e?'cue':'song',id:e?.cue.id||songId};renderAll();break;
- case 'human-align-horizontal':case 'human-align-vertical':case 'human-space-horizontal':case 'human-space-vertical':alignSelection(a.slice(6));break;
+ case 'human-align-horizontal':case 'human-align-vertical':case 'human-align-arc':case 'human-mirror-horizontal':case 'human-space-horizontal':case 'human-space-vertical':alignSelection(a.slice(6));break;
+ case 'human-dismiss-coach':emptyCoachDismissed.add(showId+'/'+songId);renderEmptySongCoach();break;
  case 'human-group-note':writeGroupActionNote();break;
  case 'human-via-gate':addGateToRoute();break;
  case 'human-place':{const key=$('#stageZone')?.value,zone=stageZones().find(z=>z.key===key);if(!zone||selected.length!==1)break;const pos=editablePositions();if(!pos)break;pos[selected[0]]={x:zone.x,y:zone.y};snapshot();applyPositions(pos);renderAll();break;}

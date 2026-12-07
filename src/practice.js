@@ -1,6 +1,6 @@
 /* Personal singing preferences stay in this browser. Only explicit lyric attribution is production data. */
 let singingVocal=false;
-let singingContext=null,singingIdentity='',singingSignature='',singingActive='',singingFollow=true,singingRoles=[],singingSize=30,singingLead=2,singingAnchor=null,singingRange=null;
+let singingContext=null,singingIdentity='',singingSignature='',singingActive='',singingFollow=true,singingRoles=[],singingRolesManual=false,singingSize=30,singingLead=2,singingAnchor=null,singingRange=null;
 let singingNotes=new Map();
 const singingNotesKey=()=>'stagebook.singing-notes.'+showId+'/'+songId;
 function loadSingingNotes(){
@@ -62,8 +62,14 @@ function singingRoleOptions(){
 }
 function singingPrefsKey(){return 'stagebook.singing.'+showId;}
 function loadSingingPrefs(){
- singingRoles=[];singingSize=30;singingLead=2;
- try{const p=JSON.parse(localStorage.getItem(singingPrefsKey())||'{}');if(Array.isArray(p.roles))singingRoles=p.roles.filter(id=>typeof id==='string');if([24,30,38].includes(p.size))singingSize=p.size;if([0,2,4].includes(p.lead))singingLead=p.lead;}catch{}
+ singingRoles=[];singingRolesManual=false;singingSize=30;singingLead=2;
+ try{const p=JSON.parse(localStorage.getItem(singingPrefsKey())||'{}');if(Array.isArray(p.roles)&&p.roles.length){singingRoles=p.roles.filter(id=>typeof id==='string');singingRolesManual=true;}if([24,30,38].includes(p.size))singingSize=p.size;if([0,2,4].includes(p.lead))singingLead=p.lead;}catch{}
+ if(!singingRolesManual&&typeof focusActor==='string'&&focusActor&&song()?.castIds.includes(focusActor))singingRoles=[focusActor];
+}
+function syncCastRoleToSinging(actorId){
+ if(!actorId||singingRolesManual)return;
+ singingRoles=[actorId];singingSignature='';
+ if(singing)renderSinging();
 }
 function saveSingingPrefs(){try{localStorage.setItem(singingPrefsKey(),JSON.stringify({roles:singingRoles,size:singingSize,lead:singingLead}));}catch{}}
 function singingSongWillChange(){vocalStop(true);loop=null;singingRange=null;singingAnchor=null;}
@@ -182,7 +188,7 @@ function navigateSinging(direction){
 }
 function singingRolesDialog(){
  const options=singingRoleOptions();if(!options.length)return;modal(tr('我负责的角色'),ui`<p>可以选择多个角色；合唱或其他歌手的词会继续显示。</p><div class="sing-role-list">${options.map(r=>`<label class="smallcheck"><input type="checkbox" data-sing-role="${esc(r.id)}" ${singingRoles.includes(r.id)?'checked':''}>${esc(r.name)}</label>`).join('')}</div><button id="applySingingRoles" class="gold">应用</button>`);
- $('#applySingingRoles').onclick=()=>{singingRoles=$$('[data-sing-role]:checked').map(input=>input.dataset.singRole);saveSingingPrefs();closeModal();renderSinging();};
+ $('#applySingingRoles').onclick=()=>{singingRoles=$$('[data-sing-role]:checked').map(input=>input.dataset.singRole);singingRolesManual=singingRoles.length>0;saveSingingPrefs();closeModal();renderSinging();};
 }
 function assignSingingLine(id){
  const l=lyricById(id);if(!l)return;pause();const marked=l.speakerIds||[...new Set(lyricSegments(l).flatMap(segment=>segment.roles))];

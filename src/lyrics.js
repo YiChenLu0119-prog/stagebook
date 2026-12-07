@@ -17,7 +17,7 @@ function renderLyricsDock(force=false){
   const list=[...song().lyrics].sort((a,b)=>a.start-b.start||a.end-b.end);
   $('#lyricsList').innerHTML=list.length?list.map((l,i)=>{
    const edit=lyricEditId===l.id;
-   return ui`<article class="dock-lyric ${edit?'editing':''}" data-lyric-row="${esc(l.id)}"><div class="dock-lyric-heading"><button data-action="lyrics-jump:${esc(l.id)}" class="lyric-time" aria-label="定位第 ${i+1} 句歌词，${fmt(l.start)}">${fmt(l.start)} → ${fmt(l.end)}</button>${!rehearsal?ui`<button data-action="lyrics-edit:${esc(l.id)}" class="lyric-edit-button" aria-label="编辑第 ${i+1} 句歌词">${edit?tr('收起'):tr('编辑')}</button>`:''}</div>${edit?lyricField(l,'text',tr('歌词内容'),'textarea')+ui`<div class="two">${lyricField(l,'start',tr('开始秒数'),'number')}${lyricField(l,'end',tr('结束秒数'),'number')}</div><p class="lyric-edit-tip">改开始时间会保留原时长；结束时间可单独调。</p><details><summary>这句的备注</summary>${lyricField(l,'notes',tr('歌词备注'),'textarea')}</details><div class="lyric-edit-actions"><button data-action="lyrics-edit:${esc(l.id)}">完成</button><button class="danger" data-action="lyrics-delete:${esc(l.id)}">删除这句</button></div>`:`<button class="lyric-line" data-action="lyrics-jump:${esc(l.id)}">${esc(l.text||tr('（空白歌词）'))}</button>${l.notes?`<p class="dock-lyric-note">${esc(l.notes)}</p>`:''}`}</article>`;
+   return ui`<article class="dock-lyric ${edit?'editing':''}" data-lyric-row="${esc(l.id)}"><div class="dock-lyric-heading"><button data-action="lyrics-jump:${esc(l.id)}" class="lyric-time" aria-label="定位第 ${i+1} 句歌词，${fmt(l.start)}">${fmt(l.start)} → ${fmt(l.end)}</button>${!rehearsal?`<div class="dock-lyric-actions">${!edit?ui`<button data-action="lyrics-add-cue:${esc(l.id)}" class="lyric-cue-button" title="在这句歌词开始处添加一步走台" aria-label="在这句歌词处添加走台">＋ 走台</button>`:''}<button data-action="lyrics-edit:${esc(l.id)}" class="lyric-edit-button" aria-label="${esc(ui`编辑第 ${i+1} 句歌词`)}">${edit?tr('收起'):tr('编辑')}</button></div>`:''}</div>${edit?lyricField(l,'text',tr('歌词内容'),'textarea')+ui`<div class="two">${lyricField(l,'start',tr('开始秒数'),'number')}${lyricField(l,'end',tr('结束秒数'),'number')}</div><p class="lyric-edit-tip">改开始时间会保留原时长；结束时间可单独调。</p><details><summary>这句的备注</summary>${lyricField(l,'notes',tr('歌词备注'),'textarea')}</details><div class="lyric-edit-actions"><button data-action="lyrics-edit:${esc(l.id)}">完成</button><button class="danger" data-action="lyrics-delete:${esc(l.id)}">删除这句</button></div>`:`<button class="lyric-line" data-action="lyrics-jump:${esc(l.id)}">${esc(l.text||tr('（空白歌词）'))}</button>${l.notes?`<p class="dock-lyric-note">${esc(l.notes)}</p>`:''}`}</article>`;
   }).join(''):rehearsal?ui`<div class="lyrics-empty"><p>本曲目还没有歌词。</p></div>`:ui`<div class="lyrics-empty"><p>歌词和走台可以一起看、一起改。</p><button data-action="lyrics">导入歌词</button><button data-action="add-lyric">在当前时间写一句</button></div>`;
   lyricRenderSignature=signature;lyricActiveId=null;
  }
@@ -47,6 +47,17 @@ async function lyricsAction(a){
  if(a==='lyrics-follow'){lyricFollow=!lyricFollow;renderLyricsDock();updateLyricsFocus(true);return true;}
  if(a==='add-lyric'){addDockLyric();return true;}
  if(a.startsWith('lyrics-jump:')){seekToLyric(a.slice(12));return true;}
+ if(a.startsWith('lyrics-add-cue:')){
+  if(canEdit()){
+   const l=lyricById(a.slice(15));
+   if(l){
+    const cleaned=String(l.text||'').replace(/\[[^\]]+\]\s*/g,'').trim();
+    const snippet=cleaned.length>28?cleaned.slice(0,28).trim():cleaned;
+    createStepAt(l.start,snippet);
+   }
+  }
+  return true;
+ }
  if(a.startsWith('lyrics-edit:')){if(canEdit()){const id=a.slice(12);if(lyricById(id)){lyricDockVisible=true;lyricEditId=lyricEditId===id?null:id;renderLyricsDock(true);}}return true;}
  if(a.startsWith('lyrics-delete:')){deleteDockLyric(a.slice(14));return true;}
  return false;

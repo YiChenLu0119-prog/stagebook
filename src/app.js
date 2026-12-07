@@ -13,7 +13,7 @@ const esc=escapeHTML,appHTML=captureAppTemplate();
 const palette=['#376f7b','#a96c52','#8a718e','#72845a','#c19b4b','#5c7fac','#aa6078','#6e8a83'];
 let lib=C.clone(PAYLOAD.demo),showId=lib.shows[0]?.id,songId=lib.shows[0]?.songs[0]?.id;
 let current=0,playing=false,rate=1,audio=new Audio(),audioURL=null,audioDuration=0,lastClock=0,frame=0,countdownTimer=null;
-let leftTab='songs',bottomTab='timeline',rehearsal=false,singing=false,focusActor='',tool='select',rotation=0,zoom=1,selected=[],inspect={type:'song',id:songId},selectedCue=null;
+let leftTab='songs',bottomTab='timeline',rehearsal=false,singing=false,lastCastMode='rehearse',focusActor='',tool='select',rotation=0,zoom=1,selected=[],inspect={type:'song',id:songId},selectedCue=null;
 let editVersion=0;
 let dirty=false,history=[],future=[],historyFiles=[],futureFiles=[],rootDir=null,diskSnapshots=new Map(),resources=new Map(),pendingAssets=new Map(),issuesCache=[],loop=null,lastNoteKey='',restoring=false;
 const show=()=>lib.shows.find(s=>s.id===showId), song=()=>show()?.songs.find(s=>s.id===songId), entity=id=>[...(show()?.actors||[]),...(show()?.props||[])].find(e=>e.id===id);
@@ -116,6 +116,13 @@ function renderAll(){
  $('#castSummary').textContent=ui`${song().castIds.length} 位角色 · ${song().propIds.length} 件道具`;
  $('#selectedSummary').textContent=selected.length?ui`已选 ${selected.length} 个对象`:tr('自由单位 · 俯视图');
  const stageMode=!singing&&!songVideoOpen&&!reminderOpen;
+ const castActive=(rehearsal||singing||songVideoOpen)&&!reminderOpen;
+ if(singing)lastCastMode='sing';
+ else if(songVideoOpen)lastCastMode='song-video';
+ else if(rehearsal&&!reminderOpen)lastCastMode='rehearse';
+ document.body.classList.toggle('cast-mode-active',castActive);
+ $('#castSubBar')?.classList.toggle('hidden',!castActive);
+ if($('#castModeTab')){$('#castModeTab').classList.toggle('selected',castActive);$('#castModeTab').setAttribute('aria-pressed',String(castActive));}
  for(const [id,active] of [['editMode',stageMode&&!rehearsal],['rehearseMode',stageMode&&rehearsal]]){
   $('#'+id).classList.toggle('selected',active);
   $('#'+id).setAttribute('aria-pressed',String(active));
@@ -134,7 +141,7 @@ function renderAll(){
  $('#toolInitial').classList.toggle('selected',tool==='initial');$('#toolSelect').classList.toggle('selected',tool==='select');
  $('#stageHint').textContent=inspect.type==='move'&&!rehearsal?tr('点选经过点后按 Delete 删除 · 右键添加节点'):rehearsal?tr('选择你的角色，跟着音乐排练'):tool==='initial'?tr('拖动演员，摆好开场位置'):stagePhase==='start'?tr('正在查看起点 · 切到「落点」继续编排'):selected.length?tr('拖演员改位置 · 拖路线圆点改弯度'):tr('拖动演员摆位 · Shift 多选');
  issuesCache=C.issues(show(),song());$('#issuesButton').textContent=issuesCache.length?ui`${issuesCache.length} 处待检查`:tr('检查走台');$('#issuesButton').classList.toggle('warning',issuesCache.some(i=>i.level==='error'));
- renderLeft();renderStage();renderInspector();renderBottom();updateTransport();renderEditorBar();renderLyricsDock();renderHandoff();renderSinging();renderSongVideo();renderReminder();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();if(typeof StagebookStorage!=='undefined')StagebookStorage.updateStorageBadge();
+ renderLeft();renderStage();renderInspector();renderBottom();updateTransport();renderEditorBar();renderLyricsDock();renderHandoff();renderSinging();renderSongVideo();renderReminder();if(typeof renderStageFormationBar==='function')renderStageFormationBar();if(typeof renderEmptySongCoach==='function')renderEmptySongCoach();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();if(typeof StagebookStorage!=='undefined')StagebookStorage.updateStorageBadge();
 }
 function renderLeft(){
  const leftContent=$('#leftContent'),leftScroll=leftContent.scrollTop;
@@ -216,6 +223,8 @@ function renderStage(){
  if(inspect.type==='stage'&&!rehearsal)s.stage.boundary.forEach((p,i)=>{html+=`<circle cx="${p.x}" cy="${p.y}" r="1.1" fill="#d9b777" stroke="#735d34" stroke-width=".4" data-boundary="${i}:point" class="object-control"/>`;for(const k of ['c1','c2'])if(p[k])html+=`<circle cx="${p[k].x}" cy="${p[k].y}" r=".9" fill="#bd7b57" data-boundary="${i}:${k}" class="object-control"/>`;});
  html+=stageAudience(s.stage,width,height,visualScale)+'</g>';
  svg.innerHTML=html;$('#currentCue').textContent=tool==='initial'?tr('起始站位'):(!playing&&stagePhase!=='live'&&chosen?chosen:currentEvent)?.cue.title||tr('起始站位');
+ if(typeof renderStageFormationBar==='function')renderStageFormationBar();
+ if(typeof renderEmptySongCoach==='function')renderEmptySongCoach();
 }
 let inspectorPaintKey='';
 function inspectorDisclosure(id,label,html){
@@ -279,15 +288,37 @@ function renderInspector(){
  paintInspector(html);
 }
 function currentLyric(){return song().lyrics.find(l=>l.start<=current&&l.end>current);}
+function triggerLyricForTime(t){
+ const list=[...(song()?.lyrics||[])].sort((a,b)=>a.start-b.start||a.end-b.end);
+ if(!list.length)return null;
+ const direct=list.find(l=>l.start<=t&&l.end>t);
+ if(direct)return direct;
+ const recent=list.filter(l=>l.start<=t&&t-l.start<=6).at(-1);
+ return recent||null;
+}
+function jumpActorMove(direction){
+ const q=song(),moves=C.moveEvents(q).filter(entry=>entry.move.entityId===focusActor);
+ if(!moves.length){toast(tr('这个角色在本曲目还没有移动安排。'));return;}
+ pause();singleStepEnd=null;
+ const targetMove=direction>0
+  ? moves.find(entry=>entry.start>current+.05)
+  : moves.filter(entry=>entry.start<current-.05).at(-1);
+ if(!targetMove){toast(tr(direction>0?'已经是本曲目最后一次移动。':'已经是本曲目第一次移动。'));return;}
+ selectedCue=targetMove.cue.id;
+ seek(targetMove.start);
+}
 function renderRehearsal(){
  const q=song(),moves=C.moveEvents(q).filter(entry=>entry.move.entityId===focusActor);
  const active=moves.filter(entry=>entry.start<=current&&entry.end>=current);
  const next=moves.find(entry=>entry.start>current+.02);
  if(!q.castIds.length){
-  paintInspector(tr('<div class="empty">本曲目还没有角色。在「编排」中添加参演角色。</div>'),'rehearsal:'+showId+'/'+songId);
+  paintInspector(tr('<div class="empty">本曲目还没有角色。在「排戏」中添加参演角色。</div>'),'rehearsal:'+showId+'/'+songId);
   return;
  }
  const lyric=currentLyric(),en=entity(focusActor),cue=eventAtCursor()?.cue;
+ const nextTrigger=next?triggerLyricForTime(next.start):null;
+ const activeIndex=active.length?moves.indexOf(active[0]):(next?moves.indexOf(next):moves.length-1);
+ const moveNav=moves.length?ui`<div class="rehearsal-move-nav"><span>我的移动 ${Math.max(1,activeIndex+1)} / ${moves.length}</span><div class="row"><button type="button" data-action="rehearsal-prev-move" aria-label="上一次我的移动" title="跳到上一次我的移动">←</button><button type="button" data-action="rehearsal-next-move" aria-label="下一次我的移动" title="跳到下一次我的移动">→</button></div></div>`:'';
  const visibleLyrics=lyric&&!lyricDockVisible?ui`<h3>当前歌词</h3><div class="rehearsal-lyric">${esc(lyric.text)}</div>${lyric.notes?`<div class="notecard">${esc(lyric.notes)}</div>`:''}`:'';
  const notes=q.annotations.filter(a=>annotationVisibleForActor(a,focusActor,current)).map(a=>
   `<div class="notecard"><small>${esc(a.title)}</small>${esc(a.notes)}</div>`
@@ -303,7 +334,7 @@ function renderRehearsal(){
   ui`<button data-action="actor-records" class="full">查看我的全部记录</button><button data-action="session-actor" class="full">我的排练提示单</button>`;
  const role=ui`<label class="field inspector-role"><span>这首曲目，我是</span><select id="focusActor">${q.castIds.map(id=>`<option value="${esc(id)}" ${id===focusActor?'selected':''}>${esc(displayName(entity(id)))}</option>`).join('')}</select></label>`;
  const near=!!next&&next.start-current<=3;
- const html=ui`<div class="inspector-rehearsal"><div class="rehearsal-card ${near?'urgent':''}"><div class="rehearsal-card-head">${en?`<span class="rehearsal-actor-dot" style="background:${safeColor(en.color)}" aria-hidden="true">${esc(en.label)}</span>`:''}<div class="eyebrow">下一次移动</div></div><div class="big" id="nextCountdown">${next?(next.start-current).toFixed(1)+tr(' 秒'):'—'}</div><div class="inspector-next-action">${esc(next?.cue.title||tr('本曲目没有后续移动'))}</div></div>
+ const html=ui`<div class="inspector-rehearsal"><div class="rehearsal-card ${near?'urgent':''}"><div class="rehearsal-card-head">${en?`<span class="rehearsal-actor-dot" style="background:${safeColor(en.color)}" aria-hidden="true">${esc(en.label)}</span>`:''}<div class="eyebrow">下一次移动</div></div><div class="big" id="nextCountdown">${next?(next.start-current).toFixed(1)+tr(' 秒'):'—'}</div><div class="inspector-next-action">${esc(next?.cue.title||tr('本曲目没有后续移动'))}</div>${nextTrigger?`<div class="rehearsal-trigger-lyric">♪ “${esc(nextTrigger.text)}”</div>`:''}${moveNav}</div>
  <section class="rehearsal-notes"><h3>当前行动</h3>${instructions||tr('<p class="context-tip">这一步保持站位，等待下一次行动。</p>')}${notes}${visibleLyrics}</section>
  ${role}${inspectorDisclosure('rehearsal-records',tr('排练记录'),references)}</div>`;
  paintInspector(html,'rehearsal:'+showId+'/'+songId);
@@ -412,7 +443,7 @@ document.addEventListener('change',async ev=>{
  }else if(input.matches('[data-participation]')){
   if(rehearsal)return;
   const id=input.dataset.participation;mutate(()=>{const key=show().actors.some(a=>a.id===id)?'castIds':'propIds';if(input.checked){song().initial[id]||=nextInitialPosition();if(!song()[key].includes(id))song()[key].push(id);}else song()[key]=song()[key].filter(x=>x!==id);});
- }else if(input.id==='focusActor'||input.id==='stageRehearsalRole'){focusActor=input.value;if($('#stageRehearsalRole'))$('#stageRehearsalRole').value=focusActor;renderStage();renderRehearsal();if($('#focusActor'))$('#focusActor').value=focusActor;if(bottomTab==='timeline')renderTimeline();if(leftTab!=='songs')renderLeft();}
+ }else if(input.id==='focusActor'||input.id==='stageRehearsalRole'){focusActor=input.value;if($('#stageRehearsalRole'))$('#stageRehearsalRole').value=focusActor;if(typeof syncCastRoleToSinging==='function')syncCastRoleToSinging(focusActor);renderStage();renderRehearsal();if($('#focusActor'))$('#focusActor').value=focusActor;if(bottomTab==='timeline')renderTimeline();if(leftTab!=='songs')renderLeft();}
  else if(input.id==='speed'){rate=Number(input.value);audio.playbackRate=rate;audio.preservesPitch=true;}
  else if(input.id==='showRoutes'||input.id==='showGrid'||input.id==='allRoutes')renderStage();
 });
@@ -423,7 +454,7 @@ document.addEventListener('click',async ev=>{
  if(el.dataset.action){if(!el.closest('[data-menu-keep-open]'))closeWorkspaceMenus();try{await action(el.dataset.action);}catch(e){console.error(e);toast(e.message||tr('操作失败'));}return;}
  if(el.dataset.song){await switchSong(el.dataset.song);return;}
  if(el.dataset.inspect){inspectObject(el.dataset.inspect,el.dataset.id);return;}
- if(el.dataset.entity&&!el.closest('#stage')){if(rehearsal){if(song().castIds.includes(el.dataset.entity)){focusActor=el.dataset.entity;if($('#stageRehearsalRole'))$('#stageRehearsalRole').value=focusActor;renderStage();renderRehearsal();if($('#focusActor'))$('#focusActor').value=focusActor;if(bottomTab==='timeline')renderTimeline();if(leftTab!=='songs')renderLeft();}}else inspectObject('entity',el.dataset.entity);return;}
+ if(el.dataset.entity&&!el.closest('#stage')){if(rehearsal){if(song().castIds.includes(el.dataset.entity)){focusActor=el.dataset.entity;if($('#stageRehearsalRole'))$('#stageRehearsalRole').value=focusActor;if(typeof syncCastRoleToSinging==='function')syncCastRoleToSinging(focusActor);renderStage();renderRehearsal();if($('#focusActor'))$('#focusActor').value=focusActor;if(bottomTab==='timeline')renderTimeline();if(leftTab!=='songs')renderLeft();}}else inspectObject('entity',el.dataset.entity);return;}
  if(el.dataset.lyric){seekToLyric(el.dataset.lyric);return;}
  if(el.dataset.record){const r=JSON.parse(el.dataset.record);closeModal();if(r.showId!==showId)await switchShow(r.showId);if(r.songId&&r.songId!==songId)await switchSong(r.songId);rehearsal=false;if(r.time!=null)seek(r.time);inspectObject(r.type,r.id);renderAll();}
  if(el.dataset.issue!==undefined)locateIssue(+el.dataset.issue);
@@ -464,7 +495,7 @@ $('#stage').addEventListener('pointerdown',ev=>{
   }
   lastStageTap={key:tapKey,at:nowTap};
  }else{lastStageTap=null;}
- if(item){const id=item.dataset.entity;singleStepEnd=null;if(rehearsal){if(song().castIds.includes(id)){focusActor=id;renderAll();}return;}if(ev.shiftKey)selected=selected.includes(id)?selected.filter(x=>x!==id):[...selected,id];else if(!selected.includes(id))selected=[id];inspect={type:selected.length>1?'group':'entity',id};syncPlaybackContext();const positions={};for(const id of selected)positions[id]=C.clone(viewPosition(id));drag={kind:'entities',origin:svgPoint(ev),ids:[...selected],positions,base:C.clone(song()),started:false,readOnly:tool!=='initial'&&!selectedCue};}
+ if(item){const id=item.dataset.entity;singleStepEnd=null;if(rehearsal){if(song().castIds.includes(id)){focusActor=id;if(typeof syncCastRoleToSinging==='function')syncCastRoleToSinging(focusActor);renderAll();}return;}if(ev.shiftKey)selected=selected.includes(id)?selected.filter(x=>x!==id):[...selected,id];else if(!selected.includes(id))selected=[id];inspect={type:selected.length>1?'group':'entity',id};syncPlaybackContext();const positions={};for(const id of selected)positions[id]=C.clone(viewPosition(id));drag={kind:'entities',origin:svgPoint(ev),ids:[...selected],positions,base:C.clone(song()),started:false,readOnly:tool!=='initial'&&!selectedCue};}
  else if(corner&&!rehearsal){const [moveId,rawIdx]=corner.dataset.corner.split(':'),index=+rawIdx,move=selectedEvent()?.cue.moves.find(m=>m.id===moveId);if(!move||index<=0||index>=move.points.length-1)return;inspect={type:'entity',id:move.entityId};selected=[move.entityId];drag={kind:'corner',id:move.id,index,origin:svgPoint(ev),base:C.clone(move.points),started:false};}
  else if(bend&&!rehearsal){const move=selectedEvent()?.cue.moves.find(m=>m.id===bend.dataset.bend);if(!move)return;const index=+bend.dataset.segment,origin=svgPoint(ev);let t=.5,d=Infinity;for(let i=1;i<20;i++){const q=C.segment(move.points[index-1],move.points[index],i/20),distance=Math.hypot(q.x-origin.x,q.y-origin.y);if(distance<d){d=distance;t=i/20;}}inspect={type:'entity',id:move.entityId};selected=[move.entityId];if(ev.altKey){drag={kind:'alt-corner',origin,id:move.id,index,base:C.clone(move.points),started:false};}else{drag={kind:'bend',origin,id:move.id,index,t,base:C.clone(move.points),started:false};}}
  else if(handle&&!rehearsal){selectRouteHandle(handle.dataset.handle,false);drag={kind:'handle',origin:svgPoint(ev),handle:handle.dataset.handle,started:false};}
@@ -538,6 +569,9 @@ async function action(a){
   }
   return;
  }
+ if(a==='mode-cast'){await action('mode-'+lastCastMode);return;}
+ if(a==='rehearsal-prev-move'){jumpActorMove(-1);return;}
+ if(a==='rehearsal-next-move'){jumpActorMove(1);return;}
  if(a==='mode-reminder'){openReminder();return;}
  if(a.startsWith('reminder-')){await reminderAction(a);return;}
  if(reminderOpen&&['mode-edit','mode-rehearse','mode-sing','mode-song-video'].includes(a))leaveReminder();

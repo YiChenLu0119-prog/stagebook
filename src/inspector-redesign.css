@@ -13,13 +13,13 @@
   box-shadow: 0 2px 6px #0004;
 }
 #inspector .movement-summary {
-  margin: 6px 0 8px;
-  padding: 7px 10px;
+  margin: 4px 0 8px;
+  padding: 6px 9px;
   border-radius: 8px;
   border: 1px solid var(--hairline);
 }
 #inspector .nudge-controls {
-  margin: 6px 0 10px;
+  margin: 2px 0 6px;
   gap: 4px;
 }
 #inspector .nudge-controls button {

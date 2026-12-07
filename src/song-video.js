@@ -1,5 +1,5 @@
 /* The full-song player has its own transport and never drives the stage clock. */
-let songVideoOpen=false,songVideoSource=null,songVideoPick=null,songVideoFrame=0;
+let songVideoOpen=false,songVideoSource=null,songVideoPick=null,songVideoFrame=0,songVideoLyricSignature='';
 const songVideoRanges=new Map();
 const songVideoPlayer=$('#songVideoPlayer'),songVideoScreen=$('#songVideoScreen');
 
@@ -12,6 +12,32 @@ function validSongVideoRange(range){
  return Number.isFinite(range?.start)&&Number.isFinite(range?.end)&&range.start>=0&&
   range.end>range.start&&range.end<=songVideoDuration();
 }
+function updateSongVideoLyrics(){
+ const bar=$('#songVideoLyricBar'),textEl=$('#songVideoLyricText'),jumpEl=$('#songVideoLyricJump');
+ if(!bar||!textEl||!jumpEl)return;
+ const q=song(),lyrics=[...(q?.lyrics||[])].sort((a,b)=>a.start-b.start||a.end-b.end);
+ const visible=songVideoOpen&&Boolean(songVideoSource)&&lyrics.length>0;
+ bar.classList.toggle('hidden',!visible);
+ if(!visible)return;
+ const sig=showId+'/'+songId+'|'+StageI18n.language+'|'+lyrics.map(l=>l.id+':'+l.start+':'+l.text).join('|');
+ if(sig!==songVideoLyricSignature){
+  jumpEl.innerHTML=`<option value="">${esc(tr('按歌词跳段…'))}</option>`+lyrics.map(l=>`<option value="${esc(l.id)}">${fmt(l.start)} · ${esc((l.text||'').slice(0,36))}</option>`).join('');
+  songVideoLyricSignature=sig;
+ }
+ const t=songVideoPlayer.currentTime||0;
+ const active=lyrics.find(l=>l.start<=t&&l.end>t);
+ const upcoming=!active?lyrics.find(l=>l.start>t):null;
+ if(active){
+  textEl.textContent='♪ '+active.text;
+  textEl.classList.remove('idle');
+ }else if(upcoming){
+  textEl.textContent=ui`下一句 · ${fmt(upcoming.start)} · ${upcoming.text}`;
+  textEl.classList.add('idle');
+ }else{
+  textEl.textContent=tr('间奏 · 选右侧歌词可跳段回看');
+  textEl.classList.add('idle');
+ }
+}
 function updateSongVideoTransport(){
  const duration=songVideoDuration(),current=songVideoPlayer.currentTime||0;
  const seek=$('#songVideoSeek'),play=$('#songVideoPlay');
@@ -19,6 +45,7 @@ function updateSongVideoTransport(){
  $('#songVideoClock').textContent=fmt(current)+' / '+fmt(duration);
  play.textContent=songVideoPlayer.paused?'▶':'Ⅱ';
  play.setAttribute('aria-label',tr(songVideoPlayer.paused?'播放':'暂停'));
+ updateSongVideoLyrics();
 }
 function updateSongVideoRange(){
  const range=currentSongVideoRange();
@@ -220,6 +247,14 @@ $('#songVideoInput').addEventListener('change',e=>{
  e.target.value='';songVideoPick=null;void importSongVideo(file,target);
 });
 $('#songVideoSong').addEventListener('change',e=>{if(e.target.value!==songId)void switchSong(e.target.value);});
+$('#songVideoLyricJump')?.addEventListener('change',e=>{
+ const id=e.target.value;e.target.value='';
+ if(!id||!songVideoSource?.ready)return;
+ const line=song()?.lyrics.find(l=>l.id===id);
+ if(!line)return;
+ songVideoPlayer.currentTime=Math.min(Math.max(0,line.start),songVideoDuration()||line.start);
+ updateSongVideoTransport();
+});
 for(const [edge,selector] of [['start','#songVideoStart'],['end','#songVideoEnd']]){
  $(selector).addEventListener('change',e=>setSongVideoPoint(edge,parsePlaybackTime(e.target.value)));
 }

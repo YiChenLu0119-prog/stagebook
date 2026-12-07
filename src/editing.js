@@ -130,9 +130,9 @@ function insertTimedCue(q,cue){
  const index=equal>=0?equal+1:q.cues.findIndex(c=>c.at>cue.at);
  q.cues.splice(index<0?q.cues.length:index,0,cue);
 }
-function createStepAt(time){
+function createStepAt(time,title=''){
  if(!canEdit()||!C.finite(time))return;
- pause();singleStepEnd=null;const q=song(),converted=q.mode==='steps',cue={id:C.id('cue'),title:tr('新的一步'),at:Math.max(0,timeRound(time)),duration:4,stopAfter:true,notes:'',moves:[]};
+ pause();singleStepEnd=null;const q=song(),converted=q.mode==='steps',cue={id:C.id('cue'),title:String(title||'').trim()||tr('新的一步'),at:Math.max(0,timeRound(time)),duration:4,stopAfter:true,notes:'',moves:[]};
  mutate(()=>insertTimedCue(q,cue),false);
  selectedCue=cue.id;selected=[];selectedRouteNode=null;tool='select';stagePhase='end';positionMusicCursor(cue.at);inspect={type:'cue',id:cue.id};renderAll();
  if(operationPrefs.focusTitleOnNewStep){const input=$('#inspector [data-field="title"]');input?.focus();input?.select();}
