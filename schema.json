@@ -216,6 +216,12 @@
           "type": "number",
           "minimum": 0
         },
+        "facing": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "notes": {
           "type": "string"
         }
@@ -579,6 +585,123 @@
         "points"
       ]
     },
+    "partnerLink": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "hold",
+            "hug",
+            "spin"
+          ]
+        },
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "pivot": {
+          "enum": [
+            "a",
+            "b",
+            "mid"
+          ]
+        },
+        "turns": {
+          "type": "number",
+          "minimum": -20,
+          "maximum": 20
+        },
+        "notes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "a",
+        "b",
+        "start"
+      ]
+    },
+    "stageEffect": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "hit",
+            "dance",
+            "turn"
+          ]
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "entityIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "facing": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "turns": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": -20,
+          "maximum": 20
+        },
+        "clearFacing": {
+          "type": "boolean"
+        },
+        "strength": {
+          "enum": [
+            "normal",
+            "big"
+          ]
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "start"
+      ]
+    },
     "song": {
       "type": "object",
       "properties": {
@@ -628,6 +751,24 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/lightingStroke"
+          }
+        },
+        "initialFacing": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "partnerLinks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/partnerLink"
+          }
+        },
+        "stageEffects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stageEffect"
           }
         },
         "duration": {

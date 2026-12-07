@@ -30,6 +30,7 @@ function renderTimeline(){
   return ui`<div class="cuebar ${m?'actor-clip':'step-clip'} ${active?'active':''}" data-timeline-bar="${m?'move':'cue'}" data-cue="${esc(e.cue.id)}" ${m?`data-move="${esc(m.id)}"`:''} role="button" tabindex="0" aria-label="${esc(name)}，${fmt(span.start)}开始，持续${span.duration}秒" title="${esc(name)} · ${fmt(span.start)}–${fmt(span.end)}${rehearsal?'':tr(' · 拖动移动，拖两端调整时长')}" style="left:${span.start*pixelsPerSecond}px;width:${Math.max(14,span.duration*pixelsPerSecond)}px;background:${color}">${m||q.mode==='timed'?tr('<span class="clip-edge left-edge" data-timeline-edge="left" title="拖动调整开始时间"></span>'):''}<span class="clip-caption">${esc(m?m.notes||e.cue.title:e.cue.title)}</span><span class="clip-edge right-edge" data-timeline-edge="right" title="拖动调整结束时间"></span></div>`;
  };
  html+=tr('<div class="lane"><div class="lanename">走台步骤</div><div class="lanetrack" data-seek="true">')+events.map(e=>clip(e,null,'#8b7046')).join('')+'</div></div>';
+ if(typeof choreoTimelineLaneHTML==='function')html+=choreoTimelineLaneHTML(q,pixelsPerSecond);
  const entities=activeEntities(),selection=!rehearsal&&timelineSelectedOnly?entities.filter(en=>selected.includes(en.id)):[];
  for(const en of selection.length?selection:entities){
   const isFocus=rehearsal?en.id===focusActor:selected.includes(en.id),isProp=show().props.some(p=>p.id===en.id);
@@ -109,6 +110,8 @@ function finishTimelineScrub(ev){
 }
 $('#bottomContent').addEventListener('pointerdown',ev=>{
  if(bottomTab!=='timeline'||ev.button!==0||timelineScrub||timelineDrag)return;
+ const cBar=ev.target.closest('[data-choreo-bar]');
+ if(cBar&&typeof choreoTimelinePointerDown==='function'&&choreoTimelinePointerDown(ev,cBar))return;
  const bar=ev.target.closest('[data-timeline-bar]');
  if(!bar){
   const handle=ev.target.closest('[data-scrub-handle]');

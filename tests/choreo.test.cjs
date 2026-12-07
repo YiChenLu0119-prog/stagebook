@@ -1,0 +1,204 @@
+'use strict';
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const { createApp } = require('./app-harness.cjs');
+
+const run = (h, code) => vm.runInContext(code, h.ctx);
+const song = (h) => h.api.state().lib.shows[0].songs[0];
+
+(async () => {
+  // 1. Strict optional facing: ZERO arrows when unset, clean opt-in & clear!
+  let h = createApp();
+  let q = song(h);
+  assert.equal(h.C.facing(q, 'a', 0), null, 'Unset facing returns null');
+  assert.equal(h.C.facing(q, 'a', 5), null, 'Unset facing stays null during playback');
+  assert(!h.$('#stage').innerHTML.includes('data-facing-handle'), 'Stage shows zero facing handles when unused');
+  assert(!h.$('#stage').innerHTML.includes('<polygon'), 'Stage shows zero facing arrows when unused');
+  assert(!h.$('#bottomContent').innerHTML.includes('choreo-lane'), 'Timeline hides detail lane when unused');
+
+  // Set facing on Actor A -> arrow & handle appear
+  await h.api.action('choreo-face:90');
+  assert.equal(h.C.facing(song(h), 'a', 10), 90, 'Facing set to 90 (audience/south)');
+  assert(h.$('#stage').innerHTML.includes('<polygon'), 'Facing arrow renders once explicitly set');
+  assert(h.$('#stage').innerHTML.includes('data-facing-handle="a"'), 'Facing drag handle renders when single actor has facing');
+
+  // Clear facing -> returns to clean unadorned dot!
+  await h.api.action('choreo-face-clear');
+  assert.equal(h.C.facing(song(h), 'a', 10), null, 'Clearing facing restores null');
+  assert(!h.$('#stage').innerHTML.includes('data-facing-handle'), 'Facing handle disappears after clearing');
+
+  // 2. Smooth 360° turn animation
+  await h.api.action('choreo-spin-self:1');
+  const midTurn = h.C.facingState(song(h), 'a', 0.4);
+  assert(midTurn.angle !== null, 'Self-spin gives facing angle');
+  assert(midTurn.turning && midTurn.turning.dir === 1, 'Self-spin exposes clockwise turning state');
+
+  // 3. Partner Hold + Synced Walking Drag + Alt single-actor override + Release!
+  h = createApp();
+  q = song(h);
+  q.initial.a = { x: -10, y: 0 };
+  q.initial.b = { x: 10, y: 0 };
+  q.cues[0].moves = [
+    { id: 'ma', entityId: 'a', points: [{ x: -10, y: 0 }, { x: -10, y: 0 }] },
+    { id: 'mb', entityId: 'b', points: [{ x: 10, y: 0 }, { x: 10, y: 0 }] }
+  ];
+  run(h, "selected=['a','b'];inspect={type:'group',id:'a'};selectedCue='c1';stagePhase='end';renderAll();");
+  assert(h.$('#stageFormationBar').innerHTML.includes('data-action="choreo-hold"'), '2-actor selection shows Hold hands button');
+  assert(h.$('#stageFormationBar').innerHTML.includes('data-action="choreo-hug"'), '2-actor selection shows Hug button');
+  assert(h.$('#stageFormationBar').innerHTML.includes('data-action="choreo-spin-dialog"'), '2-actor selection shows Spin button');
+
+  await h.api.action('choreo-hold');
+  assert.equal(song(h).partnerLinks.length, 1);
+  assert.equal(song(h).partnerLinks[0].type, 'hold');
+  assert.equal(song(h).partnerLinks[0].end, null);
+  assert(h.$('#stageFormationBar').innerHTML.includes('data-action="choreo-release"'), 'Active hold flips button to Release');
+  assert(h.$('#stage').innerHTML.includes('data-choreo-inspect="link:'), 'Hand-holding bridge renders on stage');
+  assert(h.$('#bottomContent').innerHTML.includes('choreo-lane'), 'Timeline shows detail lane once link exists');
+
+  // Drag Actor A alone while holding hands -> Actor B moves in lockstep!
+  function dragActor(app, id, from, to, altKey = false) {
+    const actor = new app.Node();
+    actor.dataset.entity = id;
+    actor.closest = (s) => (s === '[data-entity]' ? actor : null);
+    let pt = from;
+    run(app, `svgPoint=()=>({x:${from.x},y:${from.y}});`);
+    for (const fn of app.$('#stage').listeners.pointerdown || []) fn({ button: 0, target: actor, clientX: from.x, clientY: from.y, pointerId: 1, altKey });
+    run(app, `svgPoint=()=>({x:${to.x},y:${to.y}});`);
+    for (const fn of app.$('#stage').listeners.pointermove || []) fn({ clientX: to.x, clientY: to.y, altKey });
+    for (const fn of app.$('#stage').listeners.pointerup || []) fn({});
+  }
+  run(h, "selected=['a'];inspect={type:'entity',id:'a'};renderAll();");
+  dragActor(h, 'a', { x: -10, y: 0 }, { x: 0, y: 5 }, false);
+  assert.equal(h.C.cuePosition(song(h), 'c1', 'a').x, 0);
+  assert.equal(h.C.cuePosition(song(h), 'c1', 'b').x, 20, 'Held partner B moved synchronously by +10 X!');
+  assert.equal(h.C.cuePosition(song(h), 'c1', 'b').y, 5, 'Held partner B moved synchronously by +5 Y!');
+
+  // Drag Actor A with Alt held -> ONLY Actor A moves!
+  dragActor(h, 'a', { x: 0, y: 5 }, { x: -4, y: 5 }, true);
+  assert.equal(h.C.cuePosition(song(h), 'c1', 'a').x, -4);
+  assert.equal(h.C.cuePosition(song(h), 'c1', 'b').x, 20, 'Alt-drag adjusts only Actor A without moving partner');
+
+  // Release hold at cue 2 (t = 10) -> dragging at cue 2 moves only A
+  h.api.selectStep('c2');
+  run(h, "selected=['a','b'];inspect={type:'group',id:'a'};renderAll();");
+  await h.api.action('choreo-release');
+  assert.equal(song(h).partnerLinks[0].end, 10, 'Hold ended cleanly at t=10');
+
+  // 4. Partner Hug visual pull-in & embrace halo
+  h = createApp();
+  q = song(h);
+  q.initial.a = { x: -12, y: 0 };
+  q.initial.b = { x: 12, y: 0 };
+  q.cues = [];
+  run(h, "selected=['a','b'];inspect={type:'group',id:'a'};current=2;stagePhase='live';renderAll();");
+  await h.api.action('choreo-hug');
+  const hugLink = song(h).partnerLinks[0];
+  assert.equal(hugLink.type, 'hug');
+  const pA_base = h.C.position(song(h), 'a', 3.2);
+  const pA_hug = h.C.visualPosition(song(h), 'a', 3.2);
+  const pB_hug = h.C.visualPosition(song(h), 'b', 3.2);
+  assert.equal(pA_base.x, -12, 'Hug never corrupts base route coordinates');
+  assert(pA_hug.x > -12 && pB_hug.x < 12, 'Visual hug gently pulls partners together');
+  h.api.seek(3.2);
+  assert(h.$('#stage').innerHTML.includes('<ellipse'), 'Hug renders embrace halo on stage');
+
+  // 5. Partner Spins: pivot A vs pivot Midpoint + Half-turn persistence!
+  h = createApp();
+  q = song(h);
+  q.initial.a = { x: -10, y: 0 };
+  q.initial.b = { x: 10, y: 0 };
+  q.cues = [];
+  run(h, "addPartnerSpin('a','b',{pivot:'a',turns:1,duration:4,keepHold:true});");
+  const spinMid = h.C.position(song(h), 'b', 2); // halfway through 1 full turn -> 180 deg around A(-10,0) -> (-30,0)
+  const spinAnchor = h.C.position(song(h), 'a', 2);
+  assert(Math.abs(spinAnchor.x - (-10)) < 0.05 && Math.abs(spinAnchor.y) < 0.05, 'Pivot actor A stays stationary');
+  assert(Math.abs(spinMid.x - (-30)) < 0.2 && Math.abs(spinMid.y) < 0.2, 'Partner B orbits smoothly 180° around A at midpoint');
+
+  // Midpoint half-turn (0.5): A(-10,0) & B(10,0) swap cleanly and stay swapped!
+  h = createApp();
+  q = song(h);
+  q.initial.a = { x: -10, y: 0 };
+  q.initial.b = { x: 10, y: 0 };
+  q.cues = [];
+  run(h, "current=0;addPartnerSpin('a','b',{pivot:'mid',turns:0.5,duration:4,keepHold:true});");
+  const aAfter = h.C.position(song(h), 'a', 6);
+  const bAfter = h.C.position(song(h), 'b', 6);
+  assert(Math.abs(aAfter.x - 10) < 0.2, 'Half-turn midpoint spin swaps A to +10 and holds');
+  assert(Math.abs(bAfter.x - (-10)) < 0.2, 'Half-turn midpoint spin swaps B to -10 and holds');
+
+  // 6. Live Music Tap-to-Edit (🎹 听歌快编): B (big beat ripple), D (dance), T (turn), M (step) WITHOUT pausing music!
+  h = createApp();
+  // When tapEditMode is OFF, pressing B does nothing
+  h.api.handleEditingKey({ key: 'b', code: 'KeyB', target: h.document.body, preventDefault() {} });
+  assert.equal(song(h).stageEffects, undefined, 'B key does nothing when Tap-to-Edit is OFF');
+
+  await h.api.action('choreo-tap-toggle');
+  assert(!h.$('#tapEditBar').classList.contains('hidden'), 'Tap-to-edit bar appears when toggled ON');
+  h.api.preparePlayback();
+  await h.api.play();
+  assert.equal(h.api.state().playing, true);
+  h.api.advance(2.5);
+  h.api.handleEditingKey({ key: 'b', code: 'KeyB', target: h.document.body, preventDefault() {} });
+  assert.equal(h.api.state().playing, true, 'Tapping B during playback keeps music playing!');
+  assert.equal(song(h).stageEffects.length, 1);
+  assert.equal(song(h).stageEffects[0].kind, 'hit');
+  assert.equal(song(h).stageEffects[0].strength, 'big');
+  assert(h.$('#stage').innerHTML.includes('#d89216'), 'Big golden beat-hit ripple renders on stage');
+
+  // Tap D to start dance, advance 2s, tap D again to finish dance span
+  h.api.handleEditingKey({ key: 'd', code: 'KeyD', target: h.document.body, preventDefault() {} });
+  h.api.advance(2.0);
+  h.api.handleEditingKey({ key: 'd', code: 'KeyD', target: h.document.body, preventDefault() {} });
+  const danceFx = song(h).stageEffects.find((f) => f.kind === 'dance');
+  assert(danceFx && danceFx.end - danceFx.start >= 1.8, 'Live dance tap records exact start->end span');
+
+  // Tap T for turn, M for live cue without pausing
+  const cuesBefore = song(h).cues.length;
+  h.api.handleEditingKey({ key: 't', code: 'KeyT', target: h.document.body, preventDefault() {} });
+  h.api.handleEditingKey({ key: 'm', code: 'KeyM', target: h.document.body, preventDefault() {} });
+  assert.equal(h.api.state().playing, true, 'Tapping T and M keeps playback running');
+  assert.equal(song(h).cues.length, cuesBefore + 1, 'Tapping M drops a new cue at live playhead');
+
+  // Timeline polish + Inspector delete with 1-step Undo
+  const hitId = song(h).stageEffects[0].id;
+  run(h, `inspect={type:'choreo-fx',id:${JSON.stringify(hitId)}};renderInspector();`);
+  assert(h.$('#inspector').innerHTML.includes('data-choreo-field="strength"'), 'Choreo inspector lets director refine ripple strength');
+  await h.api.action('choreo-delete-item');
+  assert(!song(h).stageEffects.some((f) => f.id === hitId), 'Delete removes detail effect');
+  h.api.undo();
+  assert(song(h).stageEffects.some((f) => f.id === hitId), '1-step Undo restores deleted detail effect');
+
+  // 7. Structure validation accepts valid choreo & rejects bad data
+  assert.equal(h.C.checkStructure(h.api.state().lib), h.api.state().lib);
+  const bad = h.C.clone(h.api.state().lib);
+  bad.shows[0].songs[0].partnerLinks = [{ id: 'bad', type: 'spin', a: 'a', b: 'a', start: 0 }];
+  assert.throws(() => h.C.checkStructure(bad), 'Rejects self-partner link');
+
+  // 8. Zero missing translations across en, zh-TW, es, ja on all choreo surfaces
+  for (const lang of ['en', 'zh-TW', 'es', 'ja']) {
+    const hl = createApp();
+    hl.api.setInterfaceLanguage(lang);
+    run(hl, "selected=['a','b'];inspect={type:'group',id:'a'};renderAll();");
+    await hl.api.action('choreo-hold');
+    await hl.api.action('choreo-hug');
+    await hl.api.action('choreo-spin-dialog');
+    hl.$('#dialog').close();
+    await hl.api.action('choreo-tap-toggle');
+    await hl.api.action('choreo-tap-hit');
+    await hl.api.action('choreo-tap-dance');
+    await hl.api.action('choreo-tap-dance');
+    await hl.api.action('choreo-tap-turn');
+    run(hl, "selected=['a'];inspect={type:'entity',id:'a'};renderAll();");
+    await hl.api.action('choreo-face:90');
+    const fxId = song(hl).stageEffects[0].id;
+    const linkId = song(hl).partnerLinks[0].id;
+    run(hl, `inspect={type:'choreo-fx',id:${JSON.stringify(fxId)}};renderInspector();`);
+    run(hl, `inspect={type:'choreo-link',id:${JSON.stringify(linkId)}};renderInspector();`);
+    assert.deepEqual(Array.from(run(hl, 'StageI18n.missing')), [], `Zero missing choreo translations in ${lang}`);
+  }
+
+  console.log('PASS: optional facing/clear/360° turn, partner hold+synced walk+Alt override+release, hug pull-in/halo, pivot-A & midpoint spins, live music tap-to-edit (B/D/T/M), timeline polish & Undo, validation, and 5-language completeness');
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

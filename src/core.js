@@ -117,7 +117,7 @@
   }
   function moveEvents(song){return events(song).flatMap(e=>(e.cue.moves||[]).map((m,moveIndex)=>({...moveEvent(e,m),moveIndex}))).sort((a,b)=>a.start-b.start||a.index-b.index||a.moveIndex-b.moveIndex);}
   function cuePlaybackEnd(event){return Math.max(event.end,...(event.cue.moves||[]).map(m=>moveEvent(event,m).end));}
-  function position(song,entityId,time){
+  function basePosition(song,entityId,time){
     let p=song.initial?.[entityId];p=point(p)?{x:p.x,y:p.y}:null;
     for(const e of moveEvents(song)){
       if(e.start>time)break;
@@ -125,6 +125,138 @@
         const current=along(e.move.points,e.duration?Math.min(1,(time-e.start)/e.duration):1);if(current)p=current;
       }
     }return p;
+  }
+  function rotateAround(p,origin,radians){
+    const c=Math.cos(radians),s=Math.sin(radians),dx=p.x-origin.x,dy=p.y-origin.y;
+    return {x:origin.x+dx*c-dy*s,y:origin.y+dx*s+dy*c};
+  }
+  function position(song,entityId,time){
+    let p=basePosition(song,entityId,time);
+    if(!p)return null;
+    const links=Array.isArray(song.partnerLinks)?song.partnerLinks:[];
+    if(!links.length)return p;
+    const spins=links.filter(l=>l&&l.type==='spin'&&(l.a===entityId||l.b===entityId)&&finite(l.start)&&l.start<=time)
+      .sort((x,y)=>x.start-y.start);
+    if(!spins.length)return p;
+    const entityMoves=moveEvents(song).filter(e=>e.move.entityId===entityId);
+    for(const spin of spins){
+      const end=finite(spin.end)&&spin.end>=spin.start?spin.end:spin.start;
+      const turns=finite(spin.turns)?spin.turns:1;
+      if(!turns)continue;
+      const superseded=time>end&&entityMoves.some(e=>e.start>=end-1e-4&&e.start<=time);
+      if(superseded)continue;
+      const frac=end>spin.start?Math.max(0,Math.min(1,(time-spin.start)/(end-spin.start))):1;
+      const eased=.5-.5*Math.cos(Math.PI*frac);
+      const theta=eased*turns*Math.PI*2;
+      if(Math.abs(theta)<1e-6)continue;
+      const pA=spin.a===entityId?p:basePosition(song,spin.a,time);
+      const pB=spin.b===entityId?p:basePosition(song,spin.b,time);
+      if(!pA||!pB)continue;
+      const pivot=spin.pivot==='a'?pA:spin.pivot==='b'?pB:{x:(pA.x+pB.x)/2,y:(pA.y+pB.y)/2};
+      p=rotateAround(p,pivot,theta);
+    }
+    return p;
+  }
+  function activePartnerLinks(song,time){
+    const links=Array.isArray(song?.partnerLinks)?song.partnerLinks:[];
+    return links.filter(l=>{
+      if(!l||!finite(l.start)||time<l.start-1e-6)return false;
+      if(l.end==null)return true;
+      return finite(l.end)&&time<=l.end+1e-6;
+    });
+  }
+  function heldPartners(song,entityId,time){
+    const out=[];
+    for(const l of activePartnerLinks(song,time)){
+      if(l.type!=='hold'&&l.type!=='hug')continue;
+      if(l.a===entityId&&!out.includes(l.b))out.push(l.b);
+      else if(l.b===entityId&&!out.includes(l.a))out.push(l.a);
+    }
+    return out;
+  }
+  function visualPosition(song,entityId,time){
+    let p=position(song,entityId,time);
+    if(!p)return null;
+    const hugs=activePartnerLinks(song,time).filter(l=>l.type==='hug'&&(l.a===entityId||l.b===entityId));
+    if(!hugs.length)return p;
+    const hug=hugs.at(-1),otherId=hug.a===entityId?hug.b:hug.a,other=position(song,otherId,time);
+    if(!other)return p;
+    const dur=finite(hug.end)&&hug.end>hug.start?hug.end-hug.start:2;
+    const ramp=Math.min(.35,dur*.28);
+    let weight=1;
+    if(ramp>0){
+      const inF=Math.min(1,(time-hug.start)/ramp);
+      const outF=finite(hug.end)?Math.min(1,(hug.end-time)/ramp):1;
+      weight=Math.max(0,Math.min(inF,outF));
+    }
+    const dist=distance(p,other);
+    if(dist<5.5)return p;
+    const pull=((dist-5.2)/2)/dist*weight;
+    return {x:p.x+(other.x-p.x)*pull,y:p.y+(other.y-p.y)*pull};
+  }
+  function normalizeAngle(deg){
+    let a=((deg%360)+360)%360;
+    if(a>180)a-=360;
+    return a;
+  }
+  function shortestDelta(from,to){
+    let d=((to-from)%360+540)%360-180;
+    return d;
+  }
+  // Optional actor facing in degrees (0=+X, 90=+Y/south). Returns null if never explicitly set.
+  function facingState(song,entityId,time){
+    let angle=finite(song?.initialFacing?.[entityId])?normalizeAngle(song.initialFacing[entityId]):null;
+    let turning=null;
+    const timeline=[];
+    for(const e of moveEvents(song)){
+      if(e.move.entityId===entityId&&finite(e.move.facing)){
+        timeline.push({start:e.start,end:e.end,facing:e.move.facing,turns:0,clearFacing:false,order:0});
+      }
+    }
+    for(const fx of (Array.isArray(song?.stageEffects)?song.stageEffects:[])){
+      if(!fx||fx.kind!=='turn'||!finite(fx.start))continue;
+      if(Array.isArray(fx.entityIds)&&fx.entityIds.length&&!fx.entityIds.includes(entityId))continue;
+      const end=finite(fx.end)&&fx.end>=fx.start?fx.end:fx.start+.5;
+      timeline.push({start:fx.start,end,facing:finite(fx.facing)?fx.facing:null,turns:finite(fx.turns)?fx.turns:0,clearFacing:Boolean(fx.clearFacing),order:1});
+    }
+    timeline.sort((a,b)=>a.start-b.start||a.order-b.order);
+    for(const item of timeline){
+      if(item.start>time+1e-6)break;
+      if(item.clearFacing){angle=null;turning=null;continue;}
+      const base=angle!==null?angle:(item.facing!==null?item.facing:90);
+      const target=item.facing!==null?item.facing:base;
+      const delta=item.turns?shortestDelta(base,target)+item.turns*360:shortestDelta(base,target);
+      if(time>=item.end||item.end<=item.start){
+        angle=normalizeAngle(base+delta);
+        turning=null;
+      }else{
+        const frac=Math.max(0,Math.min(1,(time-item.start)/(item.end-item.start)));
+        const eased=.5-.5*Math.cos(Math.PI*frac);
+        angle=normalizeAngle(base+delta*eased);
+        turning=Math.abs(delta)>2?{dir:delta>=0?1:-1,progress:frac}:null;
+      }
+    }
+    return {angle,turning};
+  }
+  function facing(song,entityId,time){return facingState(song,entityId,time).angle;}
+  function activeEffects(song,time){
+    const list=Array.isArray(song?.stageEffects)?song.stageEffects:[];
+    const out=[];
+    for(const fx of list){
+      if(!fx||!finite(fx.start))continue;
+      if(fx.kind==='hit'){
+        const span=fx.strength==='big'?.85:.65;
+        if(time>=fx.start-1e-4&&time<=fx.start+span){
+          out.push({fx,progress:Math.max(0,Math.min(1,(time-fx.start)/span))});
+        }
+      }else if(fx.kind==='dance'){
+        const end=finite(fx.end)&&fx.end>=fx.start?fx.end:fx.start+4;
+        if(time>=fx.start-1e-4&&time<=end+1e-4){
+          out.push({fx,elapsed:Math.max(0,time-fx.start)});
+        }
+      }
+    }
+    return out;
   }
   function beforeCue(song,cueId,entityId){
     const list=events(song),index=list.findIndex(e=>e.cue.id===cueId);
@@ -180,7 +312,9 @@
     }
   }
   function total(song,audioDuration=0){
-    const computed=Math.max(0,...events(song).map(cuePlaybackEnd),...(song.lyrics||[]).map(l=>finite(l.end)?l.end:0));
+    const linkEnd=Array.isArray(song.partnerLinks)?Math.max(0,...song.partnerLinks.map(l=>finite(l?.end)?l.end:finite(l?.start)?l.start:0)):0;
+    const fxEnd=Array.isArray(song.stageEffects)?Math.max(0,...song.stageEffects.map(f=>finite(f?.end)?f.end:finite(f?.start)?f.start:0)):0;
+    const computed=Math.max(0,...events(song).map(cuePlaybackEnd),...(song.lyrics||[]).map(l=>finite(l.end)?l.end:0),linkEnd,fxEnd);
     return Math.max(computed,finite(song.duration)?song.duration:0,finite(audioDuration)?audioDuration:0,1);
   }
   function issues(show,song){
@@ -236,6 +370,30 @@
   function checkLightingSketches(strokes){
     if(strokes!==undefined&&(!Array.isArray(strokes)||!strokes.every(stroke=>stroke&&typeof stroke.color==='string'&&/^#[0-9a-f]{6}$/i.test(stroke.color)&&Array.isArray(stroke.points)&&stroke.points.length&&stroke.points.every(point))))
       throw Error(tr('舞台涂鸦的颜色或坐标无效。'));
+  }
+  function checkChoreo(song){
+    if(song.initialFacing!==undefined){
+      if(!song.initialFacing||typeof song.initialFacing!=='object'||Array.isArray(song.initialFacing))throw Error(tr('初始朝向数据格式无效。'));
+      for(const val of Object.values(song.initialFacing))if(!finite(val))throw Error(tr('初始朝向角度必须是有效数字。'));
+    }
+    if(song.partnerLinks!==undefined){
+      if(!Array.isArray(song.partnerLinks))throw Error(tr('双人互动数据必须是数组。'));
+      const seen=new Set();
+      for(const l of song.partnerLinks){
+        if(!l||typeof l.id!=='string'||!l.id||seen.has(l.id)||!['hold','hug','spin'].includes(l.type)||typeof l.a!=='string'||typeof l.b!=='string'||!l.a||!l.b||l.a===l.b||!finite(l.start)||l.start<0||(l.end!=null&&(!finite(l.end)||l.end<l.start))||(l.pivot!==undefined&&!['a','b','mid'].includes(l.pivot))||(l.turns!==undefined&&(!finite(l.turns)||Math.abs(l.turns)>20)))
+          throw Error(tr('双人互动记录格式无效。'));
+        seen.add(l.id);
+      }
+    }
+    if(song.stageEffects!==undefined){
+      if(!Array.isArray(song.stageEffects))throw Error(tr('舞台细节动作数据必须是数组。'));
+      const seen=new Set();
+      for(const f of song.stageEffects){
+        if(!f||typeof f.id!=='string'||!f.id||seen.has(f.id)||!['hit','dance','turn'].includes(f.kind)||!finite(f.start)||f.start<0||(f.end!=null&&(!finite(f.end)||f.end<f.start))||(f.entityIds!==undefined&&(!Array.isArray(f.entityIds)||!f.entityIds.every(x=>typeof x==='string')))||(f.facing!=null&&!finite(f.facing))||(f.turns!=null&&(!finite(f.turns)||Math.abs(f.turns)>20))||(f.strength!==undefined&&!['normal','big'].includes(f.strength)))
+          throw Error(tr('舞台细节动作格式无效。'));
+        seen.add(f.id);
+      }
+    }
   }
   function checkLightingReminders(song){
     checkLightingSketches(song.lightingSketches);
@@ -300,9 +458,9 @@
         for(const key of ['castIds','propIds','cues','lyrics','annotations'])if(!Array.isArray(song[key]))throw Error(song.id+'：'+key+tr(' 必须为数组。'));
         for(const key of ['castIds','propIds'])if(!song[key].every(id=>typeof id==='string'))throw Error(tr('参演名单只能包含字符串 ID。'));
         for(const o of [...song.cues,...song.lyrics,...song.annotations])if(!o||typeof o.id!=='string')throw Error(tr('走台步骤、歌词和记录需要字符串 ID。'));
-        for(const c of song.cues){if(!Array.isArray(c.moves))throw Error(tr('每一步都需要 moves 数组。'));for(const m of c.moves)if(!m||typeof m.id!=='string'||!Array.isArray(m.points)||!m.points.every(point)||!validControls(m.points))throw Error(tr('路线需要 ID 及有效坐标 points 数组。'));else for(const key of ['startOffset','duration'])if(m[key]!==undefined&&(!finite(m[key])||m[key]<0))throw Error(tr('演员移动时间需要非负秒数。'));}
+        for(const c of song.cues){if(!Array.isArray(c.moves))throw Error(tr('每一步都需要 moves 数组。'));for(const m of c.moves)if(!m||typeof m.id!=='string'||!Array.isArray(m.points)||!m.points.every(point)||!validControls(m.points))throw Error(tr('路线需要 ID 及有效坐标 points 数组。'));else {for(const key of ['startOffset','duration'])if(m[key]!==undefined&&(!finite(m[key])||m[key]<0))throw Error(tr('演员移动时间需要非负秒数。'));if(m.facing!==undefined&&m.facing!==null&&!finite(m.facing))throw Error(tr('角色朝向角度必须是有效数字。'));}}
         for(const l of song.lyrics)if(l.speakerIds!==undefined&&(!Array.isArray(l.speakerIds)||!l.speakerIds.every(id=>typeof id==='string')))throw Error(tr('歌词角色需要字符串 ID 数组。'));
-        checkCueAttachments(song.cues);checkLightingReminders(song);
+        checkCueAttachments(song.cues);checkLightingReminders(song);checkChoreo(song);
         if(song.vocalPractice!==undefined)checkVocalPractice(song.vocalPractice);
         if(song.rehearsalVideo!==undefined)checkRehearsalVideo(song.rehearsalVideo);
         for(const n of song.annotations)if(n.entityIds!==undefined&&(!Array.isArray(n.entityIds)||!n.entityIds.every(id=>typeof id==='string')))throw Error(tr('记录 entityIds 必须为字符串数组。'));
@@ -365,6 +523,6 @@
     if(!ref)return {start:annotation.start,end:annotation.end,missing:false};
     const source=noteSource(show,ref);return {start:source.start,end:source.end,missing:source.missing};
   }
-  const api={rehearsalVideoMimes,clone,id,finite,point,segment,bendSegment,insertRoutePoint,removeRoutePoint,insertSharpCorner,convertToPolyline,flatten,along,path,inside,crosses,allowed,events,moveEvent,moveEvents,cuePlaybackEnd,position,beforeCue,cuePosition,setDestinations,setInitialPositions,removeActions,total,issues,checkStructure,validVocalNote,safePath,newSong,newShow,dataFingerprint,showFingerprint,handoffState,checkRehearsalMetadata,noteSource,annotationRange};
+  const api={rehearsalVideoMimes,clone,id,finite,point,segment,bendSegment,insertRoutePoint,removeRoutePoint,insertSharpCorner,convertToPolyline,flatten,along,path,inside,crosses,allowed,events,moveEvent,moveEvents,cuePlaybackEnd,position,basePosition,visualPosition,activePartnerLinks,heldPartners,facingState,facing,activeEffects,normalizeAngle,beforeCue,cuePosition,setDestinations,setInitialPositions,removeActions,total,issues,checkStructure,validVocalNote,safePath,newSong,newShow,dataFingerprint,showFingerprint,handoffState,checkRehearsalMetadata,noteSource,annotationRange};
   root.StageCore=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

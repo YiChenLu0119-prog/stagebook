@@ -69,6 +69,48 @@ def validate_lighting_reminders(song, add, loc):
             ids.add(cue['id'])
             check_sketches(cue.get('sketches', []), loc+'#'+cue['id'])
 
+def validate_choreo(song, add, loc):
+    if 'initialFacing' in song:
+        init_f = song['initialFacing']
+        if not isinstance(init_f, dict) or not all(isinstance(k, str) and numeric(v) for k, v in init_f.items()):
+            add('error', loc, 'Invalid initialFacing angles')
+    if 'partnerLinks' in song:
+        links = song['partnerLinks']
+        if not isinstance(links, list):
+            add('error', loc, 'partnerLinks must be an array')
+        else:
+            seen = set()
+            for l in links:
+                if (not isinstance(l, dict) or not isinstance(l.get('id'), str) or not l['id'] or l['id'] in seen
+                        or l.get('type') not in ('hold', 'hug', 'spin')
+                        or not isinstance(l.get('a'), str) or not isinstance(l.get('b'), str)
+                        or not l['a'] or not l['b'] or l['a'] == l['b']
+                        or not numeric(l.get('start')) or l['start'] < 0
+                        or (l.get('end') is not None and (not numeric(l['end']) or l['end'] < l['start']))
+                        or ('pivot' in l and l['pivot'] not in ('a', 'b', 'mid'))
+                        or ('turns' in l and (not numeric(l['turns']) or abs(l['turns']) > 20))):
+                    add('error', loc, 'Invalid partner link entry')
+                else:
+                    seen.add(l['id'])
+    if 'stageEffects' in song:
+        fxs = song['stageEffects']
+        if not isinstance(fxs, list):
+            add('error', loc, 'stageEffects must be an array')
+        else:
+            seen = set()
+            for f in fxs:
+                if (not isinstance(f, dict) or not isinstance(f.get('id'), str) or not f['id'] or f['id'] in seen
+                        or f.get('kind') not in ('hit', 'dance', 'turn')
+                        or not numeric(f.get('start')) or f['start'] < 0
+                        or (f.get('end') is not None and (not numeric(f['end']) or f['end'] < f['start']))
+                        or ('entityIds' in f and (not isinstance(f['entityIds'], list) or not all(isinstance(x, str) for x in f['entityIds'])))
+                        or (f.get('facing') is not None and not numeric(f['facing']))
+                        or (f.get('turns') is not None and (not numeric(f['turns']) or abs(f['turns']) > 20))
+                        or ('strength' in f and f['strength'] not in ('normal', 'big'))):
+                    add('error', loc, 'Invalid stage effect entry')
+                else:
+                    seen.add(f['id'])
+
 def validate_vocal_practice(song, add, loc):
     if 'vocalPractice' not in song:
         return
@@ -159,6 +201,7 @@ def validate(root):
             if q.get('mode') not in ('steps','timed'):add('error',rel,'Mode must be steps or timed')
             validate_lighting_reminders(q, add, rel)
             validate_vocal_practice(q, add, rel)
+            validate_choreo(q, add, rel)
             for obj in cast:
                 if obj not in ids:add('error',loc(obj),'Unknown actor / prop')
                 if not point(initial.get(obj)):add('error',loc(obj),'Missing or invalid initial position')

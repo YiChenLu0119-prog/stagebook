@@ -27,7 +27,7 @@ function viewPosition(id,q=song()){
  if(!playing&&!countdownTimer&&!rehearsal&&stagePhase!=='live'&&selectedCue){
   return stagePhase==='start'?C.beforeCue(q,selectedCue,id):C.cuePosition(q,selectedCue,id);
  }
- return C.position(q,id,current);
+ return C.visualPosition(q,id,current);
 }
 function chooseStep(id,phase='end',keepSelection=true,keepTime=false){
  pause();singleStepEnd=null;selectedCue=id;tool='select';stagePhase=phase;
@@ -73,7 +73,7 @@ function renderStageFormationBar(){
  const visible=!rehearsal&&!playing&&!singing&&!songVideoOpen&&!reminderOpen&&selected.length>=2&&(tool==='initial'||Boolean(selectedEvent()));
  bar.classList.toggle('hidden',!visible);
  if(!visible){if(bar.innerHTML)bar.innerHTML='';return;}
- const html=ui`<span class="formation-count">已选 ${selected.length} 人</span><button data-action="human-align-horizontal">排成横排</button><button data-action="human-align-vertical">排成竖排</button><button data-action="human-align-arc" ${selected.length<3?'disabled':''}>排成弧线</button><button data-action="human-space-horizontal" ${selected.length<3?'disabled':''}>横向等距</button><button data-action="human-mirror-horizontal">左右镜像</button>`;
+ const html=ui`<span class="formation-count">已选 ${selected.length} 人</span><button data-action="human-align-horizontal">排成横排</button><button data-action="human-align-vertical">排成竖排</button><button data-action="human-align-arc" ${selected.length<3?'disabled':''}>排成弧线</button><button data-action="human-space-horizontal" ${selected.length<3?'disabled':''}>横向等距</button><button data-action="human-mirror-horizontal">左右镜像</button>`+(typeof choreoPartnerBarHTML==='function'?choreoPartnerBarHTML():'');
  if(bar.innerHTML!==html)bar.innerHTML=html;
 }
 function renderEmptySongCoach(){
@@ -95,8 +95,9 @@ function renderHumanInspector(){
  }
  if(selected.length>1&&['entity','group'].includes(inspect.type)){
   $('#inspectorTitle').textContent=tr('多人编排');
+  const pairTools=selected.length===2&&typeof choreoPartnerBarHTML==='function'?`<div class="choreo-group-partners">${choreoPartnerBarHTML()}</div>`:'';
   const note=selectedCue?ui`<label class="field"><span>给这组人写本步动作</span><textarea id="groupNote" placeholder="例如：同时看向 Hamilton，停住两拍。"></textarea></label><button data-action="human-group-note" class="gold full">写入这 ${selected.length} 人的本步动作</button>`:'';
-  paintInspector(ui`<div class="human-inspector-title"><h2>已选 ${selected.length} 个对象</h2><p>${selected.map(id=>esc(displayName(entity(id)))).join(' · ')}</p></div>${selectionTools()}${note}`+
+  paintInspector(ui`<div class="human-inspector-title"><h2>已选 ${selected.length} 个对象</h2><p>${selected.map(id=>esc(displayName(entity(id)))).join(' · ')}</p></div>${pairTools}${selectionTools()}${note}`+
    ui`<div class="row wrap inspector-inline-actions"><button data-action="human-copy">复制这组站位</button><button data-action="human-clear">取消选择</button></div>`);
   return true;
  }
@@ -122,6 +123,7 @@ function renderHumanInspector(){
    <div class="zone-picker"><label class="field"><span>舞台区域 · 按观众视角</span><select id="stageZone">${stageZones().map(z=>`<option value="${z.key}">${z.name}</option>`).join('')}</select></label><button data-action="human-place" class="outline">移到这里</button></div>
    <label class="field"><span>已有标记 / 出入口</span><select id="humanAnchor"><option value="">选择标记或出入口…</option>${show().stage.anchors.map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>${humanPositionFields(p)}${m&&!initial&&!blocked?gateRouteFields(m):''}`;
   html+=inspectorDisclosure('actor-position',tr('移到指定位置与微调'),position);
+  if(!isProp&&typeof actorChoreoInspectorHTML==='function')html+=actorChoreoInspectorHTML(en,e,initial);
   if(!initial)html+=inspectorDisclosure('actor-media',tr('本步图片与视频'),stepMediaSection(e.cue));
  }
  const profile=field(tr('角色／道具名称'),'name',en.name)+ui`<div class="two">${field(tr('短标签'),'label',en.label)}${field(tr('颜色'),'color',en.color,'color')}</div><div class="two">${field(tr('起始 X'),'initial.x',song().initial[en.id]?.x,'number','step="0.1"')}${field(tr('起始 Y'),'initial.y',song().initial[en.id]?.y,'number','step="0.1"')}</div>${notesField(en)}<button class="full" data-action="entity-records">${tr(isProp?'查看这个道具的全部记录':'查看这个角色的全部记录')}</button><button class="danger full" data-action="delete-entity">从演出删除对象</button>`;

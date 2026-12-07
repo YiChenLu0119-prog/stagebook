@@ -225,6 +225,7 @@ function handleEditingKey(e){
  if((videoExporting||stepMediaBusy)&&cmd&&key==='s'){e.preventDefault();return;}
  if(cmd&&key==='s'){e.preventDefault();if(typing)e.target.blur?.();Promise.resolve(saveWork()).catch(x=>toast(x.message));return;}
  if(modalOpen)return;
+ if(typeof handleTapEditKey==='function'&&handleTapEditKey(e,typing,cmd))return;
  if(!typing&&!cmd&&!e.altKey&&e.shiftKey&&key==='f'){
   if(!e.repeat)run(reminderOpen?'reminder-fullscreen':songVideoOpen?'song-video-fullscreen':singing?'sing-fullscreen':'stage-fullscreen');
   return;

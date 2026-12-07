@@ -894,3 +894,84 @@ body.autosave-calm .topbar>button[data-action="save"]:hover{color:var(--text);bo
 .sceneheading button#stageFocusButton{border-color:transparent;color:var(--muted);background:none}
 .sceneheading button#stageFocusButton:is(:hover,[aria-pressed="true"]){color:var(--text);background:var(--raised)}
 @media (max-width:500px){.timeline-zoom-bar #timelineAddCue{display:none}}
+
+/* Expressive choreography details, partner controls, optional facing, tap-to-edit & timeline lane */
+.transport #tapEditToggle{border:1px solid var(--hairline);min-height:28px;padding:3px 9px;font-size:11.5px;white-space:nowrap}
+.transport #tapEditToggle.selected{background:var(--accent-soft);border-color:var(--gold);color:var(--gold);font-weight:600}
+.tap-edit-bar{
+ display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+ padding:6px 12px;background:color-mix(in srgb,var(--surface) 92%,var(--gold) 8%);
+ border-bottom:1px solid var(--accent-border)
+}
+.tap-edit-meta{display:flex;align-items:center;gap:8px;font-size:11.5px;white-space:nowrap}
+.tap-edit-meta strong{color:var(--gold);font-weight:650}
+.tap-edit-meta .tap-target{color:var(--muted)}
+.tap-edit-meta .tap-count{
+ padding:1px 7px;border-radius:999px;background:var(--accent-soft);
+ border:1px solid var(--accent-border);color:var(--gold);font-size:10.5px;font-weight:600
+}
+.tap-edit-pads{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.tap-pad{
+ display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:3px 9px;
+ border-radius:7px;border:1px solid var(--hairline);background:var(--desk);
+ font-size:11.5px;color:var(--text)
+}
+.tap-pad kbd{margin:0;padding:1px 5px;font-size:10px;border-radius:4px;background:var(--surface)}
+.tap-pad:hover:enabled{border-color:var(--gold);background:var(--raised)}
+.tap-pad.gold-pad{border-color:var(--accent-border);background:var(--accent-soft);color:var(--gold);font-weight:600}
+.tap-pad.gold-pad:hover:enabled{background:var(--gold);color:var(--accent-ink)}
+.tap-pad.recording{
+ border-color:#e06352;background:#e0635224;color:#ff9e90;font-weight:650;
+ box-shadow:0 0 0 1px #e0635266
+}
+.tap-done{
+ min-height:28px;padding:3px 9px;border-radius:7px;border:1px solid var(--hairline);
+ color:var(--muted);font-size:11.5px
+}
+.tap-done:hover{color:var(--text);background:var(--raised)}
+.formation-sep{width:1px;height:18px;background:var(--hairline);margin-inline:2px;flex:none}
+.stage-formation-bar .choreo-partner-btn{border-color:var(--accent-border);color:var(--gold);background:var(--accent-soft);font-weight:550}
+.stage-formation-bar .choreo-partner-btn.active{background:var(--gold);color:var(--accent-ink)}
+.choreo-group-partners{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.choreo-group-partners .formation-sep{display:none}
+.choreo-group-partners button{
+ flex:1 1 auto;min-height:31px;padding:5px 8px;border-radius:7px;
+ border:1px solid var(--accent-border);background:var(--accent-soft);color:var(--gold);font-size:12px;font-weight:550
+}
+.choreo-group-partners button:hover{background:var(--gold);color:var(--accent-ink)}
+.choreo-inspector-group{display:grid;gap:7px;padding:2px 0 6px}
+.choreo-inspector-group + .choreo-inspector-group{border-top:1px solid var(--hairline);padding-top:8px}
+.choreo-subhead{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--muted)}
+.choreo-subhead strong{color:var(--gold);font-weight:600}
+.choreo-preset-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.choreo-preset-grid button{
+ min-height:29px;padding:4px 7px;border-radius:6px;border:1px solid var(--hairline);
+ background:var(--desk);font-size:11.5px
+}
+.choreo-preset-grid button.selected{border-color:var(--gold);background:var(--accent-soft);color:var(--gold);font-weight:600}
+.choreo-inspector-group .row button{border:1px solid var(--hairline);background:var(--desk);border-radius:6px;padding:4px 8px;font-size:11.5px}
+.choreo-inspector-group .row button.danger{border-color:color-mix(in srgb,var(--danger) 45%,var(--hairline))}
+.facing-handle{touch-action:none}
+.facing-handle:hover circle:last-child{fill:var(--gold);stroke:#3b2811}
+.choreo-lane .lanename{color:var(--gold);font-weight:550}
+.choreo-clip.choreo-hold{background:#9b732d}
+.choreo-clip.choreo-hug{background:#b1574a}
+.choreo-clip.choreo-spin{background:#477482}
+.choreo-clip.choreo-dance{background:#665a9a}
+.choreo-clip.choreo-turn{background:#73664e}
+.choreo-hit-pin{
+ position:absolute;top:5px;transform:translateX(-50%);z-index:3;
+ width:22px;height:24px;border-radius:999px;display:grid;place-items:center;
+ background:#493d28;border:1px solid #c79a44;color:#ffe6a1;font-size:11px;
+ cursor:grab;user-select:none;touch-action:none
+}
+.choreo-hit-pin.big{
+ width:26px;height:26px;top:4px;background:linear-gradient(135deg,#e2a634,#b87616);
+ border-color:#fff2c2;color:#fff;font-size:13px;box-shadow:0 0 10px #e2a63477
+}
+.choreo-hit-pin.active{outline:2px solid #fff;outline-offset:1px}
+@media(max-width:600px){
+ .transport #tapEditToggle{font-size:11px;padding:3px 6px}
+ .tap-edit-bar{padding:6px 8px}
+ .tap-pad kbd{display:none}
+}

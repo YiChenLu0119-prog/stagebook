@@ -1,0 +1,793 @@
+/* Optional expressive choreography: partner holds/hugs/spins, optional facing/turns,
+   in-place dance ripples, big beat-hit ripples, live music tap-to-edit, and timeline polish.
+   When unused, zero arrows, zero extra timeline lanes, and zero UI noise are shown. */
+let tapEditMode=false,tapDanceId=null,tapEditCount=0,choreoDragSyncHintShown=false;
+
+function choreoViewTime(){
+ if(playing||countdownTimer||rehearsal||stagePhase==='live')return current;
+ if(tool==='initial')return 0;
+ const e=selectedEvent();
+ if(!e)return current;
+ return stagePhase==='start'?e.start:C.cuePlaybackEnd(e);
+}
+function choreoActionStart(){
+ if(playing||stagePhase==='live'||tapEditMode)return Math.max(0,timeRound(current));
+ if(tool==='initial')return 0;
+ const e=selectedEvent();
+ return e?e.start:Math.max(0,timeRound(current));
+}
+function choreoActionDuration(fallback=3){
+ if(!playing&&!tapEditMode&&tool!=='initial'){
+  const e=selectedEvent();
+  if(e)return Math.max(.5,timeRound(C.cuePlaybackEnd(e)-e.start));
+ }
+ return fallback;
+}
+function audienceFacingAngle(){
+ return ({south:90,north:-90,east:0,west:180})[show()?.stage?.audience||'south']??90;
+}
+function facingPresetAngles(){
+ const aud=audienceFacingAngle();
+ return [
+  {key:'audience',label:tr('看观众'),deg:C.normalizeAngle(aud)},
+  {key:'back',label:tr('背台'),deg:C.normalizeAngle(aud+180)},
+  {key:'left',label:tr('面向左'),deg:C.normalizeAngle(aud+90)},
+  {key:'right',label:tr('面向右'),deg:C.normalizeAngle(aud-90)}
+ ];
+}
+function facingLabel(deg){
+ if(!C.finite(deg))return tr('未设置');
+ const n=C.normalizeAngle(deg);
+ for(const p of facingPresetAngles()){
+  const diff=Math.abs(((n-p.deg)%360+540)%360-180);
+  if(diff<=14)return p.label;
+ }
+ return Math.round(n)+'°';
+}
+function ensurePartnerLinks(q=song()){q.partnerLinks||=[];return q.partnerLinks;}
+function ensureStageEffects(q=song()){q.stageEffects||=[];return q.stageEffects;}
+function selectedPairIds(){
+ if(selected.length!==2)return null;
+ const q=song(),actors=new Set(q?.castIds||[]);
+ if(!actors.has(selected[0])||!actors.has(selected[1]))return null;
+ return [selected[0],selected[1]];
+}
+function activeHoldBetween(q,a,b,t){
+ return C.activePartnerLinks(q,t).find(l=>l.type==='hold'&&((l.a===a&&l.b===b)||(l.a===b&&l.b===a)))||null;
+}
+function stagePositionForChoreo(q,entityId,t){
+ if(tool==='initial'&&!playing&&!rehearsal)return q.initial?.[entityId]||null;
+ if(!playing&&!countdownTimer&&!rehearsal&&stagePhase!=='live'&&selectedCue){
+  return stagePhase==='start'?C.beforeCue(q,selectedCue,entityId):C.cuePosition(q,selectedCue,entityId);
+ }
+ return C.visualPosition(q,entityId,t);
+}
+function snapFacingAngle(q,entityId,rawDeg,origin){
+ const candidates=[...facingPresetAngles().map(p=>p.deg)];
+ const t=choreoViewTime();
+ for(const other of activeEntities()){
+  if(other.id===entityId)continue;
+  const op=stagePositionForChoreo(q,other.id,t);
+  if(op&&origin&&Math.hypot(op.x-origin.x,op.y-origin.y)>2){
+   candidates.push(Math.atan2(op.y-origin.y,op.x-origin.x)*180/Math.PI);
+  }
+ }
+ let best=rawDeg,bestDiff=11;
+ for(const c of candidates){
+  const diff=Math.abs(((rawDeg-c)%360+540)%360-180);
+  if(diff<bestDiff){bestDiff=diff;best=c;}
+ }
+ return Math.round(C.normalizeAngle(best));
+}
+
+// =========================================================================
+// 1. SVG Stage Rendering (pure SVG attributes — auto-baked into MP4 export)
+// =========================================================================
+
+function choreoStageUnderlayHTML(q,visualScale){
+ const t=choreoViewTime();
+ let html='';
+ const baseR=Math.max(3.3,11/visualScale);
+
+ // A. Dance ripples (soft rhythmic rings) & Beat-hit big ripples (bright golden bursts)
+ for(const item of C.activeEffects(q,t)){
+  const fx=item.fx;
+  const targets=(Array.isArray(fx.entityIds)&&fx.entityIds.length?fx.entityIds:q.castIds||[])
+   .filter(id=>q.castIds.includes(id)||q.propIds.includes(id));
+  for(const id of targets){
+   const ent=entity(id),p=stagePositionForChoreo(q,id,t);
+   if(!ent||!p)continue;
+   const dim=rehearsal&&focusActor!==id;
+   const col=safeColor(ent.color);
+   if(fx.kind==='dance'){
+    const ph1=((item.elapsed||0)/1.15)%1,ph2=(ph1+.5)%1;
+    for(const ph of [ph1,ph2]){
+     const rad=baseR*(1.12+ph*1.45);
+     const op=((1-ph)*(dim?.22:.58)).toFixed(3);
+     html+=`<circle cx="${p.x}" cy="${p.y}" r="${rad.toFixed(2)}" fill="none" stroke="${col}" stroke-width="${Math.max(.35,.75*(1-ph*.5)).toFixed(2)}" stroke-dasharray="1.8 1.2" opacity="${op}" pointer-events="none"/>`;
+    }
+   }else if(fx.kind==='hit'){
+    const raw=item.progress||0,eased=1-(1-raw)**3;
+    const isBig=fx.strength!=='normal';
+    const maxScale=isBig?3.55:2.15;
+    const rad=baseR*(1.22+eased*maxScale);
+    const op=Math.max(0,(1-eased)*(dim?.35:.95)).toFixed(3);
+    const sw=Math.max(.45,(isBig?1.45:.9)*(1-eased*.6)).toFixed(2);
+    if(isBig&&raw<.28){
+     const flashOp=((1-raw/.28)*(dim?.12:.28)).toFixed(3);
+     html+=`<circle cx="${p.x}" cy="${p.y}" r="${(baseR*(1.3+eased*1.4)).toFixed(2)}" fill="#f0b429" opacity="${flashOp}" pointer-events="none"/>`;
+    }
+    html+=`<circle cx="${p.x}" cy="${p.y}" r="${rad.toFixed(2)}" fill="none" stroke="${isBig?'#d89216':col}" stroke-width="${sw}" opacity="${op}" pointer-events="none"/>`;
+    if(isBig){
+     const rad2=baseR*(1.08+eased*2.25);
+     const op2=Math.max(0,(1-eased)*(dim?.22:.72)).toFixed(3);
+     html+=`<circle cx="${p.x}" cy="${p.y}" r="${rad2.toFixed(2)}" fill="none" stroke="#fff3c4" stroke-width="${Math.max(.35,.9*(1-eased*.5)).toFixed(2)}" opacity="${op2}" pointer-events="none"/>`;
+    }
+   }
+  }
+ }
+
+ // B. Partner interactions: spins, hugs, and hand-holding bridges
+ const activeLinks=C.activePartnerLinks(q,t);
+ const heldPairs=new Set();
+ for(const link of activeLinks){
+  const pA=stagePositionForChoreo(q,link.a,t),pB=stagePositionForChoreo(q,link.b,t);
+  if(!pA||!pB)continue;
+  const dim=rehearsal&&focusActor!==link.a&&focusActor!==link.b;
+  const op=dim?.28:1;
+  const sel=inspect.type==='choreo-link'&&inspect.id===link.id;
+  const mx=(pA.x+pB.x)/2,my=(pA.y+pB.y)/2,dist=Math.hypot(pB.x-pA.x,pB.y-pA.y);
+
+  if(link.type==='spin'){
+   const pivot=link.pivot==='a'?pA:link.pivot==='b'?pB:{x:mx,y:my};
+   const orbitR=link.pivot==='mid'?dist/2:dist;
+   if(orbitR>.8){
+    html+=`<g opacity="${(op*.85).toFixed(2)}" data-choreo-inspect="link:${esc(link.id)}" style="cursor:pointer">`+
+     `<circle cx="${pivot.x}" cy="${pivot.y}" r="${orbitR.toFixed(2)}" fill="none" stroke="${sel?'#c7881f':'#9e7b3c'}" stroke-width="${sel?.8:.5}" stroke-dasharray="2.1 1.5"/>`+
+     `<circle cx="${pivot.x}" cy="${pivot.y}" r="${Math.max(.9,2.8/visualScale).toFixed(2)}" fill="#d9a13b" stroke="#fff8e3" stroke-width=".35"/>`+
+     `</g>`;
+   }
+  }
+  if(link.type==='hug'){
+   const angle=Math.atan2(pB.y-pA.y,pB.x-pA.x)*180/Math.PI;
+   const rx=dist/2+baseR*1.42,ry=baseR*1.48;
+   html+=`<g transform="translate(${mx} ${my}) rotate(${angle})" opacity="${op}" data-choreo-inspect="link:${esc(link.id)}" style="cursor:pointer">`+
+    `<ellipse cx="0" cy="0" rx="${rx.toFixed(2)}" ry="${ry.toFixed(2)}" fill="#d9725d2b" stroke="${sel?'#c94c38':'#cc6b57'}" stroke-width="${sel?.9:.62}" stroke-dasharray="${sel?'':'2.4 1.2'}"/>`+
+    `</g>`;
+  }
+  if(link.type==='hold'||link.type==='spin'){
+   const key=[link.a,link.b].sort().join('|');
+   if(!heldPairs.has(key)){
+    heldPairs.add(key);
+    const ux=dist>1e-4?(pB.x-pA.x)/dist:1,uy=dist>1e-4?(pB.y-pA.y)/dist:0;
+    const nx=-uy*.7,ny=ux*.7;
+    const claspR=Math.max(1.1,3.2/visualScale);
+    html+=`<g opacity="${op}" data-choreo-inspect="link:${esc(link.id)}" style="cursor:pointer">`+
+     `<line x1="${(pA.x+nx).toFixed(2)}" y1="${(pA.y+ny).toFixed(2)}" x2="${(pB.x+nx).toFixed(2)}" y2="${(pB.y+ny).toFixed(2)}" stroke="${sel?'#c98319':'#b7862e'}" stroke-width="${sel?.72:.52}" stroke-linecap="round"/>`+
+     `<line x1="${(pA.x-nx).toFixed(2)}" y1="${(pA.y-ny).toFixed(2)}" x2="${(pB.x-nx).toFixed(2)}" y2="${(pB.y-ny).toFixed(2)}" stroke="#fff4d2" stroke-width=".36" stroke-linecap="round"/>`+
+     `<circle cx="${(mx-ux*claspR*.55).toFixed(2)}" cy="${(my-uy*claspR*.55).toFixed(2)}" r="${claspR.toFixed(2)}" fill="#e4b34f" stroke="#5c3f11" stroke-width=".35"/>`+
+     `<circle cx="${(mx+ux*claspR*.55).toFixed(2)}" cy="${(my+uy*claspR*.55).toFixed(2)}" r="${claspR.toFixed(2)}" fill="#fff2c8" stroke="#5c3f11" stroke-width=".35"/>`+
+     `</g>`;
+   }
+  }
+ }
+ return html;
+}
+
+function choreoActorOverlayHTML(q,ent,p,r,visualScale,dim,isSelectedSingle){
+ const t=choreoViewTime();
+ const fs=C.facingState(q,ent.id,t);
+ // Strict optionality: when facing has never been set for this actor, draw ZERO arrows.
+ if(fs.angle===null)return '';
+ const rad=fs.angle*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad);
+ const tipDist=r+Math.max(1.9,r*.58),baseDist=r*.78,halfW=r*.52;
+ const tx=p.x+cos*tipDist,ty=p.y+sin*tipDist;
+ const bx=p.x+cos*baseDist,by=p.y+sin*baseDist;
+ const px=-sin*halfW,py=cos*halfW;
+ const col=safeColor(ent.color);
+ let html=`<g opacity="${dim?.38:1}" pointer-events="none">`+
+  `<polygon points="${tx.toFixed(2)},${ty.toFixed(2)} ${(bx+px).toFixed(2)},${(by+py).toFixed(2)} ${(bx-px).toFixed(2)},${(by-py).toFixed(2)}" fill="${col}" stroke="#fffae8" stroke-width=".42" stroke-linejoin="round"/>`;
+ // Show curved rotation arc during active turns
+ if(fs.turning){
+  const arcR=r+Math.max(1.8,4.6/visualScale);
+  const startA=rad-fs.turning.dir*.95,endA=rad+fs.turning.dir*.25;
+  const x1=p.x+Math.cos(startA)*arcR,y1=p.y+Math.sin(startA)*arcR;
+  const x2=p.x+Math.cos(endA)*arcR,y2=p.y+Math.sin(endA)*arcR;
+  const sweep=fs.turning.dir>0?1:0;
+  html+=`<path d="M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${arcR.toFixed(2)} ${arcR.toFixed(2)} 0 0 ${sweep} ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="#c88a24" stroke-width=".58" stroke-linecap="round" marker-end="url(#routeArrow)"/>`;
+ }
+ html+='</g>';
+ // Direct draggable facing handle on stage when editing this single actor
+ if(isSelectedSingle&&!rehearsal&&!playing){
+  const hd=r+Math.max(5.5,14/visualScale),hr=Math.max(1.4,4.8/visualScale);
+  const hx=p.x+cos*hd,hy=p.y+sin*hd;
+  html+=`<g data-facing-handle="${esc(ent.id)}" role="button" tabindex="0" aria-label="${esc(tr('拖动调整面向方向'))}" class="facing-handle object-control" style="cursor:grab">`+
+   `<line x1="${tx.toFixed(2)}" y1="${ty.toFixed(2)}" x2="${hx.toFixed(2)}" y2="${hy.toFixed(2)}" stroke="#a47c37" stroke-width=".38" stroke-dasharray="1 1" pointer-events="none"/>`+
+   `<circle cx="${hx.toFixed(2)}" cy="${hy.toFixed(2)}" r="${(hr*2.1).toFixed(2)}" fill="transparent"/>`+
+   `<circle cx="${hx.toFixed(2)}" cy="${hy.toFixed(2)}" r="${hr.toFixed(2)}" fill="#fff4d3" stroke="#8a6220" stroke-width=".5"/>`+
+   `</g>`;
+ }
+ return html;
+}
+
+// =========================================================================
+// 2. Partner Actions (Hold / Release / Hug / Spin) + Optional Facing Controls
+// =========================================================================
+
+function choreoPartnerBarHTML(){
+ const pair=selectedPairIds();
+ if(!pair)return '';
+ const q=song(),t=choreoActionStart(),held=Boolean(activeHoldBetween(q,pair[0],pair[1],t));
+ return `<span class="formation-sep" aria-hidden="true"></span>`+
+  (held
+   ? ui`<button data-action="choreo-release" class="choreo-partner-btn active">🔓 松手</button>`
+   : ui`<button data-action="choreo-hold" class="choreo-partner-btn">🤝 牵手</button>`)+
+  ui`<button data-action="choreo-hug" class="choreo-partner-btn">🫂 拥抱</button>`+
+  ui`<button data-action="choreo-spin-dialog" class="choreo-partner-btn">🔄 转圈</button>`;
+}
+
+function actorChoreoInspectorHTML(en,e,initial){
+ const q=song(),t=choreoViewTime(),curFacing=C.facing(q,en.id,t);
+ const others=activeEntities().filter(x=>x.id!==en.id);
+ const presets=facingPresetAngles().map(p=>{
+  const active=curFacing!==null&&Math.abs(((curFacing-p.deg)%360+540)%360-180)<=14;
+  return `<button type="button" data-action="choreo-face:${p.deg}" class="${active?'selected':''}">${esc(p.label)}</button>`;
+ }).join('');
+ const partnerOpt=others.length?`<select id="choreoFacePartner" aria-label="${esc(tr('面向搭档'))}"><option value="">${esc(tr('面向某位角色…'))}</option>${others.map(o=>`<option value="${esc(o.id)}">${esc(displayName(o))}</option>`).join('')}</select>`:'';
+ const body=`<div class="choreo-inspector-group">`+
+  `<div class="choreo-subhead"><span>${esc(tr('面向方向（可选）'))}</span><strong>${esc(curFacing===null?tr('不显示'):facingLabel(curFacing))}</strong></div>`+
+  `<div class="choreo-preset-grid">${presets}</div>`+
+  partnerOpt+
+  (curFacing!==null
+   ? ui`<div class="row wrap"><button type="button" data-action="choreo-spin-self:1">↻ 原地转一圈</button><button type="button" data-action="choreo-spin-self:-1">↺ 反向转一圈</button><button type="button" data-action="choreo-face-clear" class="danger">取消朝向</button></div><p class="context-tip">也可直接拖动舞台上的朝向小圆柄指向任意方向。</p>`
+   : ui`<p class="context-tip">不设置时，播放画面不会显示朝向箭头。</p>`)+
+  `</div>`+
+  (!initial?`<div class="choreo-inspector-group"><div class="choreo-subhead"><span>${esc(tr('原地跳舞与卡点涟漪'))}</span></div><div class="row wrap">`+
+   ui`<button type="button" data-action="choreo-add-dance">💃 原地跳舞（细涟漪）</button><button type="button" data-action="choreo-add-hit">💥 音乐卡点（大涟漪）</button>`+
+   `</div></div>`:'');
+ const openAttr=curFacing!==null?' open':'';
+ return `<details class="advanced-details inspector-fold" data-inspector-fold="actor-choreo"${openAttr}><summary>${esc(tr('面向与细节动作（可选）'))}</summary><div class="inspector-fold-body">${body}</div></details>`;
+}
+
+function setActorFacing(entityId,degOrNull,{live=false}={}){
+ const q=song();if(!q||!canEdit())return;
+ const apply=()=>{
+  if(tool==='initial'&&!live){
+   q.initialFacing||={};
+   if(degOrNull===null){
+    delete q.initialFacing[entityId];
+    if(!Object.keys(q.initialFacing).length)delete q.initialFacing;
+   }else q.initialFacing[entityId]=C.normalizeAngle(degOrNull);
+   return;
+  }
+  const e=!live&&stagePhase!=='live'?selectedEvent():null;
+  if(e){
+   let m=e.cue.moves.find(x=>x.entityId===entityId);
+   if(degOrNull===null){
+    if(m)delete m.facing;
+    // If earlier steps/initial still set a facing, add a clean clearFacing marker at step start
+    const still=C.facing(q,entityId,C.cuePlaybackEnd(e));
+    if(still!==null){
+     if(q.initialFacing&&entityId in q.initialFacing&&!q.cues.some(c=>c.moves.some(x=>x.entityId===entityId&&C.finite(x.facing)))&&!(q.stageEffects||[]).some(f=>f.kind==='turn'&&(!f.entityIds?.length||f.entityIds.includes(entityId)))){
+      delete q.initialFacing[entityId];
+      if(!Object.keys(q.initialFacing).length)delete q.initialFacing;
+     }else{
+      ensureStageEffects(q).push({id:C.id('fx'),kind:'turn',start:e.start,end:e.start,entityIds:[entityId],clearFacing:true,label:tr('取消朝向')});
+     }
+    }
+    return;
+   }
+   if(!m){
+    const from=C.beforeCue(q,e.cue.id,entityId);
+    if(from){C.setDestinations(q,e.cue.id,{[entityId]:from},linkNext);m=e.cue.moves.find(x=>x.entityId===entityId);}
+   }
+   if(m)m.facing=C.normalizeAngle(degOrNull);
+   return;
+  }
+  // Live / timeline turn effect
+  const at=choreoActionStart();
+  if(degOrNull===null){
+   ensureStageEffects(q).push({id:C.id('fx'),kind:'turn',start:at,end:at,entityIds:[entityId],clearFacing:true,label:tr('取消朝向')});
+  }else{
+   ensureStageEffects(q).push({id:C.id('fx'),kind:'turn',start:at,end:timeRound(at+.5),entityIds:[entityId],facing:C.normalizeAngle(degOrNull),turns:0,label:facingLabel(degOrNull)});
+  }
+ };
+ mutate(apply,!live);
+ if(live){renderStage();renderBottom();}
+}
+
+function addSelfTurn(entityId,turns=1){
+ const q=song();if(!q||!canEdit())return;
+ const start=choreoActionStart(),dur=Math.min(1.8,Math.max(.6,choreoActionDuration(1)));
+ const existing=C.facing(q,entityId,start);
+ const baseFacing=existing!==null?existing:audienceFacingAngle();
+ mutate(()=>{
+  ensureStageEffects(q).push({
+   id:C.id('fx'),kind:'turn',start,end:timeRound(start+dur),
+   entityIds:[entityId],facing:baseFacing,turns,
+   label:turns>0?tr('顺时针转圈'):tr('逆时针转圈')
+  });
+ });
+ toast(tr('已添加原地转身动作，可在时间轴上拖动微调。'));
+}
+
+function startPartnerHold(a,b,{live=false}={}){
+ const q=song();if(!q||!canEdit()||!a||!b||a===b)return null;
+ const start=choreoActionStart();
+ if(activeHoldBetween(q,a,b,start)){
+  if(!live)toast(tr('这两位角色当前已经处于牵手状态。'));
+  return null;
+ }
+ const link={id:C.id('link'),type:'hold',a,b,start,end:null,notes:''};
+ mutate(()=>ensurePartnerLinks(q).push(link),!live);
+ if(live){renderStage();renderBottom();}
+ toast(ui`已牵手：${displayName(entity(a))} & ${displayName(entity(b))}（拖动其中一人即可同步走路）。`);
+ return link;
+}
+
+function releasePartnerHold(a,b,{live=false}={}){
+ const q=song();if(!q||!canEdit()||!a||!b)return false;
+ const at=choreoActionStart();
+ const hold=activeHoldBetween(q,a,b,at);
+ if(!hold){if(!live)toast(tr('这两位角色当前没有牵手。'));return false;}
+ mutate(()=>{
+  if(at<=hold.start+.05)q.partnerLinks=q.partnerLinks.filter(l=>l.id!==hold.id);
+  else hold.end=at;
+ },!live);
+ if(live){renderStage();renderBottom();}
+ toast(ui`已于 ${fmt(at)} 松手，之后可分开行动。`);
+ return true;
+}
+
+function addPartnerHug(a,b,{duration,live=false}={}){
+ const q=song();if(!q||!canEdit()||!a||!b||a===b)return null;
+ const start=choreoActionStart(),dur=C.finite(duration)&&duration>0?duration:choreoActionDuration(2.8);
+ const link={id:C.id('link'),type:'hug',a,b,start,end:timeRound(start+dur),notes:''};
+ mutate(()=>ensurePartnerLinks(q).push(link),!live);
+ if(live){renderStage();renderBottom();}
+ toast(ui`已添加拥抱动作（${fmt(start)} → ${fmt(link.end)}）。`);
+ return link;
+}
+
+function addPartnerSpin(a,b,{pivot='mid',turns=1,duration,keepHold=true,live=false}={}){
+ const q=song();if(!q||!canEdit()||!a||!b||a===b)return null;
+ const start=choreoActionStart(),dur=C.finite(duration)&&duration>0?duration:choreoActionDuration(3);
+ const end=timeRound(start+dur);
+ const link={id:C.id('link'),type:'spin',a,b,start,end,pivot,turns,notes:''};
+ mutate(()=>{
+  const list=ensurePartnerLinks(q);
+  list.push(link);
+  if(keepHold&&!activeHoldBetween(q,a,b,start)){
+   list.push({id:C.id('link'),type:'hold',a,b,start,end,notes:''});
+  }
+ },!live);
+ if(live){renderStage();renderBottom();}
+ toast(ui`已添加牵手转圈（${fmt(start)} → ${fmt(end)}）。`);
+ return link;
+}
+
+function openSpinDialog(a,b){
+ const nameA=displayName(entity(a)),nameB=displayName(entity(b)),dur=choreoActionDuration(3);
+ modal(tr('牵手转圈'),ui`<form id="choreoSpinForm" class="stack">
+  <label class="field"><span>转圈圆心</span><select id="spinPivot">
+   <option value="mid">以两人中点为圆心（对转）</option>
+   <option value="a">以 ${esc(nameA)} 为圆心</option>
+   <option value="b">以 ${esc(nameB)} 为圆心</option>
+  </select></label>
+  <div class="two">
+   <label class="field"><span>转几圈</span><select id="spinTurns">
+    <option value="0.5">半圈 (180°)</option>
+    <option value="1" selected>1 圈 (360°)</option>
+    <option value="1.5">1.5 圈 (540°)</option>
+    <option value="2">2 圈 (720°)</option>
+   </select></label>
+   <label class="field"><span>方向</span><select id="spinDir">
+    <option value="1">顺时针 ↻</option>
+    <option value="-1">逆时针 ↺</option>
+   </select></label>
+  </div>
+  <label class="field"><span>转圈用时（秒）</span><input id="spinDuration" type="number" min="0.4" step="0.2" value="${dur}"></label>
+  <label class="smallcheck"><input id="spinKeepHold" type="checkbox" checked>转圈期间自动保持牵手</label>
+  <div class="dialogactions"><button type="button" id="spinCancel">取消</button><button type="submit" class="gold">添加转圈</button></div>
+ </form>`);
+ $('#spinCancel').onclick=closeModal;
+ $('#choreoSpinForm').onsubmit=ev=>{
+  ev.preventDefault();
+  const pivot=$('#spinPivot').value;
+  const turns=Number($('#spinTurns').value)*Number($('#spinDir').value);
+  const duration=Math.max(.3,Number($('#spinDuration').value)||3);
+  const keepHold=$('#spinKeepHold').checked;
+  closeModal();
+  addPartnerSpin(a,b,{pivot,turns,duration,keepHold});
+ };
+}
+
+function addRippleEffect(kind,{entityIds,strength='big',duration=4,live=false}={}){
+ const q=song();if(!q||!canEdit())return null;
+ const start=choreoActionStart();
+ const targets=Array.isArray(entityIds)?entityIds:(selected.length?[...selected]:[]);
+ const fx=kind==='hit'
+  ? {id:C.id('fx'),kind:'hit',start,entityIds:targets,strength,label:strength==='big'?tr('重要卡点'):tr('节奏卡点')}
+  : {id:C.id('fx'),kind:'dance',start,end:timeRound(start+duration),entityIds:targets,label:tr('原地跳舞')};
+ mutate(()=>ensureStageEffects(q).push(fx),!live);
+ if(live){renderStage();renderBottom();}
+ return fx;
+}
+
+// =========================================================================
+// 3. Live Music Tap-to-Edit Mode (🎹 听歌快编)
+// =========================================================================
+
+function stopLiveTapDance(){
+ if(!tapDanceId)return;
+ const fx=(song()?.stageEffects||[]).find(f=>f.id===tapDanceId);
+ if(fx){fx.end=Math.max(timeRound(fx.start+.4),timeRound(current));changed();}
+ tapDanceId=null;
+ renderTapEditBar();renderBottom();
+}
+
+function toggleTapEditMode(force){
+ if(rehearsal||singing||songVideoOpen||reminderOpen){tapEditMode=false;stopLiveTapDance();renderTapEditBar();return;}
+ const next=typeof force==='boolean'?force:!tapEditMode;
+ if(!next)stopLiveTapDance();
+ else tapEditCount=0;
+ tapEditMode=next;
+ if(tapEditMode&&bottomTab!=='timeline')bottomTab='timeline';
+ renderTapEditBar();renderBottom();
+ if(tapEditMode)toast(tr('已开启听歌快编：按空格播放音乐，随节拍按 B 打大卡点、D 原地跳舞、T 转身；结束后可在时间轴精修。'));
+}
+
+function tapTargetLabel(){
+ if(!selected.length)return tr('全体演员');
+ if(selected.length<=2)return selected.map(id=>displayName(entity(id))).join(' + ');
+ return ui`${selected.length} 位已选角色`;
+}
+
+function renderTapEditBar(){
+ const btn=$('#tapEditToggle'),bar=$('#tapEditBar');
+ const allowed=!rehearsal&&!singing&&!songVideoOpen&&!reminderOpen;
+ if(!allowed&&tapEditMode){tapEditMode=false;stopLiveTapDance();}
+ if(btn){
+  btn.classList.toggle('hidden',!allowed);
+  btn.classList.toggle('selected',tapEditMode);
+  btn.setAttribute('aria-pressed',String(tapEditMode));
+ }
+ if(!bar)return;
+ bar.classList.toggle('hidden',!tapEditMode||!allowed);
+ if(!tapEditMode||!allowed){if(bar.innerHTML)bar.innerHTML='';return;}
+ const pair=selectedPairIds(),held=pair&&Boolean(activeHoldBetween(song(),pair[0],pair[1],current));
+ bar.innerHTML=ui`<div class="tap-edit-meta"><strong>🎹 听歌快编</strong><span class="tap-target">对象：${esc(tapTargetLabel())}</span>${tapEditCount?`<span class="tap-count">${ui`已记 ${tapEditCount} 处`}</span>`:''}</div>`+
+  `<div class="tap-edit-pads">`+
+  ui`<button type="button" data-action="choreo-tap-hit" class="tap-pad gold-pad"><kbd>B</kbd><span>💥 大卡点</span></button>`+
+  ui`<button type="button" data-action="choreo-tap-dance" class="tap-pad ${tapDanceId?'recording':''}"><kbd>D</kbd><span>${tapDanceId?tr('■ 结束跳舞'):tr('💃 原地跳舞')}</span></button>`+
+  ui`<button type="button" data-action="choreo-tap-turn" class="tap-pad"><kbd>T</kbd><span>🧭 转身</span></button>`+
+  ui`<button type="button" data-action="choreo-tap-hold" class="tap-pad" ${pair?'':'disabled'} title="选中 2 位角色后可用"><kbd>H</kbd><span>${held?tr('🔓 松手'):tr('🤝 牵手')}</span></button>`+
+  ui`<button type="button" data-action="choreo-tap-hug" class="tap-pad" ${pair?'':'disabled'} title="选中 2 位角色后可用"><kbd>G</kbd><span>🫂 拥抱</span></button>`+
+  ui`<button type="button" data-action="choreo-tap-spin" class="tap-pad" ${pair?'':'disabled'} title="选中 2 位角色后可用"><kbd>R</kbd><span>🔄 转圈</span></button>`+
+  ui`<button type="button" data-action="choreo-tap-step" class="tap-pad"><kbd>M</kbd><span>＋ 走台步</span></button>`+
+  ui`<button type="button" data-action="choreo-tap-toggle" class="tap-done">完成</button>`+
+  `</div>`;
+}
+
+function tapStepLive(){
+ const q=song();if(!q||!canEdit())return;
+ const at=Math.max(0,timeRound(current));
+ const cue={id:C.id('cue'),title:ui`卡点步骤 ${fmt(at)}`,at,duration:4,stopAfter:false,notes:'',moves:[]};
+ mutate(()=>insertTimedCue(q,cue),false);
+ selectedCue=cue.id;tapEditCount++;
+ renderStage();renderBottom();renderTapEditBar();
+}
+
+function handleTapEditKey(e,typing,cmd){
+ if(!tapEditMode||rehearsal||singing||songVideoOpen||reminderOpen||typing||cmd||$('#dialog').open||e.repeat)return false;
+ const map={b:'choreo-tap-hit',d:'choreo-tap-dance',t:'choreo-tap-turn',h:'choreo-tap-hold',g:'choreo-tap-hug',r:'choreo-tap-spin',m:'choreo-tap-step'};
+ const act=map[e.key.toLowerCase()];
+ if(!act)return false;
+ e.preventDefault();
+ void choreoAction(act);
+ return true;
+}
+
+// =========================================================================
+// 4. Timeline Polish Lane + Choreo Inspector (精修)
+// =========================================================================
+
+function choreoLinkSummary(l){
+ const a=entity(l.a)?.label||l.a,b=entity(l.b)?.label||l.b;
+ if(l.type==='hold')return ui`🤝 ${a}+${b}`;
+ if(l.type==='hug')return ui`🫂 ${a}+${b}`;
+ const turns=Math.abs(l.turns??1);
+ return ui`🔄 ${a}+${b} ${turns}圈`;
+}
+function choreoFxSummary(f){
+ const who=f.entityIds?.length?(f.entityIds.length===1?(entity(f.entityIds[0])?.label||f.entityIds[0]):ui`${f.entityIds.length}人`):tr('全员');
+ if(f.kind==='hit')return (f.strength==='big'?'💥 ':'✦ ')+who;
+ if(f.kind==='dance')return '💃 '+who;
+ return '🧭 '+who;
+}
+
+function choreoTimelineLaneHTML(q,pixelsPerSecond){
+ const links=Array.isArray(q.partnerLinks)?q.partnerLinks:[];
+ const fxs=Array.isArray(q.stageEffects)?q.stageEffects:[];
+ if(!links.length&&!fxs.length&&!tapEditMode)return '';
+ const songEnd=Math.max(time(),current+2);
+ const minVisualSec=30/Math.max(1,pixelsPerSecond);
+ const items=[];
+ for(const l of links){
+  const end=l.end!=null?l.end:songEnd;
+  items.push({kind:'link',obj:l,start:l.start,end:Math.max(l.start+minVisualSec,end)});
+ }
+ for(const f of fxs){
+  const end=f.kind==='hit'?f.start+minVisualSec:Math.max(f.start+minVisualSec,C.finite(f.end)&&f.end>=f.start?f.end:f.start+(f.kind==='turn'?.5:4));
+  items.push({kind:'fx',obj:f,start:f.start,end});
+ }
+ items.sort((a,b)=>a.start-b.start||(b.end-b.start)-(a.end-a.start));
+ const rowEnds=[];
+ for(const it of items){
+  let r=rowEnds.findIndex(end=>end<=it.start+1e-4);
+  if(r<0){r=rowEnds.length;rowEnds.push(0);}
+  it.row=r;
+  rowEnds[r]=it.end+4/Math.max(1,pixelsPerSecond);
+ }
+ const rowH=28,laneH=Math.max(36,rowEnds.length*rowH+8);
+ let bars='';
+ for(const it of items){
+  const top=4+it.row*rowH;
+  if(it.kind==='link'){
+   const l=it.obj,end=l.end!=null?l.end:songEnd,dur=Math.max(.4,end-l.start);
+   const active=inspect.type==='choreo-link'&&inspect.id===l.id;
+   const cls=l.type==='hug'?'choreo-hug':l.type==='spin'?'choreo-spin':'choreo-hold';
+   bars+=`<div class="cuebar choreo-clip ${cls} ${active?'active':''}" data-choreo-bar="link" data-choreo-id="${esc(l.id)}" role="button" tabindex="0" title="${esc(choreoLinkSummary(l))} · ${fmt(l.start)}–${l.end!=null?fmt(l.end):tr('持续到松手')}" style="top:${top}px;height:24px;left:${l.start*pixelsPerSecond}px;width:${Math.max(22,dur*pixelsPerSecond)}px">`+
+    `<span class="clip-edge left-edge" data-choreo-edge="left"></span><span class="clip-caption">${esc(choreoLinkSummary(l))}</span>`+
+    (l.end!=null?`<span class="clip-edge right-edge" data-choreo-edge="right"></span>`:'')+`</div>`;
+  }else{
+   const f=it.obj,active=inspect.type==='choreo-fx'&&inspect.id===f.id;
+   if(f.kind==='hit'){
+    const isBig=f.strength!=='normal';
+    bars+=`<div class="choreo-hit-pin ${isBig?'big':''} ${active?'active':''}" data-choreo-bar="fx" data-choreo-id="${esc(f.id)}" role="button" tabindex="0" title="${esc(choreoFxSummary(f))} · ${fmt(f.start)}" style="top:${top}px;left:${f.start*pixelsPerSecond}px"><span>${isBig?'💥':'✦'}</span></div>`;
+   }else{
+    const end=C.finite(f.end)&&f.end>=f.start?f.end:f.start+(f.kind==='turn'?.5:4);
+    const dur=Math.max(.35,end-f.start);
+    const cls=f.kind==='dance'?'choreo-dance':'choreo-turn';
+    bars+=`<div class="cuebar choreo-clip ${cls} ${active?'active':''}" data-choreo-bar="fx" data-choreo-id="${esc(f.id)}" role="button" tabindex="0" title="${esc(choreoFxSummary(f))} · ${fmt(f.start)}–${fmt(end)}" style="top:${top}px;height:24px;left:${f.start*pixelsPerSecond}px;width:${Math.max(20,dur*pixelsPerSecond)}px">`+
+     `<span class="clip-edge left-edge" data-choreo-edge="left"></span><span class="clip-caption">${esc(choreoFxSummary(f))}</span><span class="clip-edge right-edge" data-choreo-edge="right"></span></div>`;
+   }
+  }
+ }
+ return `<div class="lane choreo-lane" style="min-height:${laneH}px"><div class="lanename"><span class="lane-title">${esc(tr('细节与卡点'))}</span></div><div class="lanetrack" data-seek="true" style="min-height:${laneH}px">${bars}</div></div>`;
+}
+
+function renderChoreoInspector(){
+ const q=song();if(!q)return false;
+ if(inspect.type==='choreo-link'){
+  const l=(q.partnerLinks||[]).find(x=>x.id===inspect.id);
+  if(!l)return false;
+  const nameA=displayName(entity(l.a)),nameB=displayName(entity(l.b));
+  const title={hold:tr('牵手状态'),hug:tr('双人拥抱'),spin:tr('牵手转圈')}[l.type]||tr('双人动作');
+  $('#inspectorTitle').textContent=title;
+  const spinFields=l.type==='spin'?ui`
+   <label class="field"><span>转圈圆心</span><select data-choreo-field="pivot">
+    <option value="mid" ${l.pivot==='mid'||!l.pivot?'selected':''}>两人中点</option>
+    <option value="a" ${l.pivot==='a'?'selected':''}>${esc(nameA)}</option>
+    <option value="b" ${l.pivot==='b'?'selected':''}>${esc(nameB)}</option>
+   </select></label>
+   <label class="field"><span>圈数（正数顺时针，负数逆时针）</span><input type="number" step="0.5" min="-10" max="10" data-choreo-field="turns" value="${l.turns??1}"></label>`:'';
+  paintInspector(ui`<div class="human-inspector-title"><h2>${esc(title)}</h2><p>${esc(nameA)} & ${esc(nameB)}</p></div>
+   <div class="two">
+    <label class="field"><span>开始秒数</span><input type="number" min="0" step="0.1" data-choreo-field="start" value="${l.start}"></label>
+    <label class="field"><span>结束秒数（留空=持续）</span><input type="number" min="0" step="0.1" data-choreo-field="end" value="${l.end??''}"></label>
+   </div>
+   ${spinFields}
+   <div class="row wrap"><button type="button" data-action="choreo-jump-item">跳到这里预览</button><button type="button" class="danger" data-action="choreo-delete-item">删除这个动作</button></div>`);
+  return true;
+ }
+ if(inspect.type==='choreo-fx'){
+  const f=(q.stageEffects||[]).find(x=>x.id===inspect.id);
+  if(!f)return false;
+  const title={hit:tr('音乐卡点涟漪'),dance:tr('原地跳舞（细涟漪）'),turn:tr('转身 / 朝向变化')}[f.kind]||tr('细节动作');
+  $('#inspectorTitle').textContent=title;
+  const timeFields=f.kind==='hit'
+   ? ui`<label class="field"><span>卡点时间（秒）</span><input type="number" min="0" step="0.1" data-choreo-field="start" value="${f.start}"></label>
+        <label class="field"><span>涟漪强度</span><select data-choreo-field="strength"><option value="big" ${f.strength!=='normal'?'selected':''}>大涟漪（重要音乐卡点）</option><option value="normal" ${f.strength==='normal'?'selected':''}>轻涟漪</option></select></label>`
+   : ui`<div class="two">
+         <label class="field"><span>开始秒数</span><input type="number" min="0" step="0.1" data-choreo-field="start" value="${f.start}"></label>
+         <label class="field"><span>结束秒数</span><input type="number" min="0" step="0.1" data-choreo-field="end" value="${f.end??timeRound(f.start+(f.kind==='turn'?.5:4))}"></label>
+        </div>`;
+  const turnFields=f.kind==='turn'?ui`
+   <label class="smallcheck"><input type="checkbox" data-choreo-field="clearFacing" ${f.clearFacing?'checked':''}>取消朝向箭头</label>
+   ${!f.clearFacing?`<div class="two"><label class="field"><span>${esc(tr('目标朝向角度'))}</span><input type="number" step="15" data-choreo-field="facing" value="${f.facing??audienceFacingAngle()}"></label><label class="field"><span>${esc(tr('额外整圈数'))}</span><input type="number" step="1" min="-5" max="5" data-choreo-field="turns" value="${f.turns??0}"></label></div>`:''}`:'';
+  const people=ui`<div class="field"><span>生效角色（都不选 = 全体演员）</span><div class="people-checks">${q.castIds.map(id=>`<label><input type="checkbox" data-choreo-entity="${esc(id)}" ${(f.entityIds||[]).includes(id)?'checked':''}>${esc(displayName(entity(id)))}</label>`).join('')}</div></div>`;
+  paintInspector(ui`<div class="human-inspector-title"><h2>${esc(title)}</h2><p>${fmt(f.start)}${f.end!=null?' → '+fmt(f.end):''}</p></div>
+   ${timeFields}${turnFields}${people}
+   <div class="row wrap"><button type="button" data-action="choreo-jump-item">跳到这里预览</button><button type="button" class="danger" data-action="choreo-delete-item">删除这个动作</button></div>`);
+  return true;
+ }
+ return false;
+}
+
+function choreoTimelinePointerDown(ev,bar){
+ const kind=bar.dataset.choreoBar,id=bar.dataset.choreoId,q=song();
+ const list=kind==='link'?(q.partnerLinks||[]):(q.stageEffects||[]);
+ const item=list.find(x=>x.id===id);
+ if(!item)return false;
+ ev.preventDefault();
+ if(rehearsal){pause();seek(item.start);return true;}
+ pause();
+ inspect={type:kind==='link'?'choreo-link':'choreo-fx',id};
+ const viewport=$('#bottomContent'),metrics=timelineMetrics(),origin=ev.clientX,initialScroll=viewport.scrollLeft;
+ const edge=ev.target.closest('[data-choreo-edge]')?.dataset.choreoEdge||null;
+ const origStart=item.start,origEnd=item.end;
+ let started=false;
+ renderAll();
+ const onMove=event=>{
+  if(!started&&Math.abs(event.clientX-origin)<3)return;
+  if(!started){snapshot();started=true;}
+  const delta=(event.clientX-origin+viewport.scrollLeft-initialScroll)/metrics.pixelsPerSecond;
+  if(edge==='left'){
+   const maxStart=origEnd!=null?Math.max(0,origEnd-.2):86400;
+   item.start=Math.max(0,Math.min(maxStart,timeRound(origStart+delta)));
+  }else if(edge==='right'&&origEnd!=null){
+   item.end=Math.max(timeRound(item.start+.2),timeRound(origEnd+delta));
+  }else{
+   const nextStart=Math.max(0,timeRound(origStart+delta));
+   const shift=nextStart-origStart;
+   item.start=nextStart;
+   if(origEnd!=null)item.end=Math.max(nextStart,timeRound(origEnd+shift));
+  }
+  changed();renderTimeline();renderInspector();renderStage();updateTransport();
+ };
+ const finish=()=>{
+  document.removeEventListener('pointermove',onMove);
+  document.removeEventListener('pointerup',finish);
+  document.removeEventListener('pointercancel',finish);
+  if(started)renderAll();
+ };
+ document.addEventListener('pointermove',onMove);
+ document.addEventListener('pointerup',finish,{once:true});
+ document.addEventListener('pointercancel',finish,{once:true});
+ return true;
+}
+
+// =========================================================================
+// 5. Action Dispatcher & Form Listeners
+// =========================================================================
+
+async function choreoAction(a){
+ if(!a.startsWith('choreo-'))return false;
+ const q=song();
+ if(a==='choreo-tap-toggle'){toggleTapEditMode();return true;}
+ if(!canEdit())return true;
+
+ if(a==='choreo-hold'||a==='choreo-tap-hold'){
+  const pair=selectedPairIds();if(!pair){toast(tr('请先在舞台上同时选中 2 位角色。'));return true;}
+  const live=a==='choreo-tap-hold';
+  if(live&&activeHoldBetween(q,pair[0],pair[1],current))releasePartnerHold(pair[0],pair[1],{live:true});
+  else startPartnerHold(pair[0],pair[1],{live});
+  if(live){tapEditCount++;renderTapEditBar();}
+  return true;
+ }
+ if(a==='choreo-release'){
+  const pair=selectedPairIds();if(pair)releasePartnerHold(pair[0],pair[1]);
+  return true;
+ }
+ if(a==='choreo-hug'||a==='choreo-tap-hug'){
+  const pair=selectedPairIds();if(!pair){toast(tr('请先在舞台上同时选中 2 位角色。'));return true;}
+  const live=a==='choreo-tap-hug';
+  addPartnerHug(pair[0],pair[1],{live});
+  if(live){tapEditCount++;renderTapEditBar();}
+  return true;
+ }
+ if(a==='choreo-spin-dialog'){
+  const pair=selectedPairIds();if(!pair){toast(tr('请先在舞台上同时选中 2 位角色。'));return true;}
+  openSpinDialog(pair[0],pair[1]);
+  return true;
+ }
+ if(a==='choreo-tap-spin'){
+  const pair=selectedPairIds();if(!pair){toast(tr('请先在舞台上同时选中 2 位角色。'));return true;}
+  addPartnerSpin(pair[0],pair[1],{pivot:'mid',turns:1,duration:2.5,keepHold:true,live:true});
+  tapEditCount++;renderTapEditBar();
+  return true;
+ }
+ if(a==='choreo-add-hit'||a==='choreo-tap-hit'){
+  const live=a==='choreo-tap-hit';
+  addRippleEffect('hit',{strength:'big',live});
+  if(live){tapEditCount++;renderTapEditBar();}
+  else toast(tr('已添加音乐卡点大涟漪，可在时间轴拖动微调。'));
+  return true;
+ }
+ if(a==='choreo-add-dance'){
+  addRippleEffect('dance',{duration:choreoActionDuration(4)});
+  toast(tr('已添加原地跳舞（细涟漪），可在时间轴拉伸时长。'));
+  return true;
+ }
+ if(a==='choreo-tap-dance'){
+  if(tapDanceId){
+   stopLiveTapDance();
+  }else{
+   const start=Math.max(0,timeRound(current));
+   const fx={id:C.id('fx'),kind:'dance',start,end:timeRound(start+4),entityIds:selected.length?[...selected]:[],label:tr('原地跳舞')};
+   mutate(()=>ensureStageEffects(q).push(fx),false);
+   tapDanceId=fx.id;tapEditCount++;
+   renderStage();renderBottom();renderTapEditBar();
+  }
+  return true;
+ }
+ if(a==='choreo-tap-turn'){
+  const targets=selected.length?[...selected]:[...(q.castIds||[])];
+  if(!targets.length)return true;
+  const start=Math.max(0,timeRound(current));
+  const curA=C.facing(q,targets[0],start);
+  const nextA=curA===null?audienceFacingAngle():C.normalizeAngle(curA+90);
+  mutate(()=>ensureStageEffects(q).push({id:C.id('fx'),kind:'turn',start,end:timeRound(start+.45),entityIds:selected.length?[...selected]:[],facing:nextA,turns:0,label:facingLabel(nextA)}),false);
+  tapEditCount++;renderStage();renderBottom();renderTapEditBar();
+  return true;
+ }
+ if(a==='choreo-tap-step'){tapStepLive();return true;}
+ if(a.startsWith('choreo-face:')){
+  if(selected.length===1)setActorFacing(selected[0],Number(a.slice(12)));
+  return true;
+ }
+ if(a==='choreo-face-clear'){
+  if(selected.length===1)setActorFacing(selected[0],null);
+  return true;
+ }
+ if(a.startsWith('choreo-spin-self:')){
+  if(selected.length===1)addSelfTurn(selected[0],Number(a.slice(17))||1);
+  return true;
+ }
+ if(a==='choreo-jump-item'){
+  const list=inspect.type==='choreo-link'?(q.partnerLinks||[]):(q.stageEffects||[]);
+  const item=list.find(x=>x.id===inspect.id);
+  if(item){pause();seek(item.start);}
+  return true;
+ }
+ if(a==='choreo-delete-item'){
+  mutate(()=>{
+   if(inspect.type==='choreo-link'&&q.partnerLinks){
+    q.partnerLinks=q.partnerLinks.filter(x=>x.id!==inspect.id);
+    if(!q.partnerLinks.length)delete q.partnerLinks;
+   }else if(inspect.type==='choreo-fx'&&q.stageEffects){
+    q.stageEffects=q.stageEffects.filter(x=>x.id!==inspect.id);
+    if(!q.stageEffects.length)delete q.stageEffects;
+   }
+  },false);
+  inspect={type:selectedCue?'cue':'song',id:selectedCue||songId};
+  renderAll();toast(tr('已删除细节动作；⌘Z 可撤销。'));
+  return true;
+ }
+ return false;
+}
+
+document.addEventListener('change',ev=>{
+ const input=ev.target,q=song();if(!q||rehearsal)return;
+ if(input.id==='choreoFacePartner'&&input.value&&selected.length===1){
+  const a=stagePositionForChoreo(q,selected[0],choreoViewTime()),b=stagePositionForChoreo(q,input.value,choreoViewTime());
+  if(a&&b)setActorFacing(selected[0],Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI);
+  input.value='';
+  return;
+ }
+ if(input.matches('[data-choreo-field]')){
+  const field=input.dataset.choreoField;
+  const list=inspect.type==='choreo-link'?(q.partnerLinks||[]):(q.stageEffects||[]);
+  const item=list.find(x=>x.id===inspect.id);if(!item)return;
+  mutate(()=>{
+   if(field==='start'){const v=Number(input.value);if(C.finite(v)&&v>=0){item.start=timeRound(v);if(item.end!=null&&item.end<item.start)item.end=item.start;}}
+   else if(field==='end'){if(input.value===''&&inspect.type==='choreo-link'&&item.type==='hold')item.end=null;else{const v=Number(input.value);if(C.finite(v)&&v>=item.start)item.end=timeRound(v);}}
+   else if(field==='pivot'&&['a','b','mid'].includes(input.value))item.pivot=input.value;
+   else if(field==='turns'){const v=Number(input.value);if(C.finite(v)&&Math.abs(v)<=20)item.turns=v;}
+   else if(field==='facing'){const v=Number(input.value);if(C.finite(v))item.facing=C.normalizeAngle(v);}
+   else if(field==='clearFacing')item.clearFacing=Boolean(input.checked);
+   else if(field==='strength'&&['big','normal'].includes(input.value))item.strength=input.value;
+  });
+  return;
+ }
+ if(input.matches('[data-choreo-entity]')&&inspect.type==='choreo-fx'){
+  const item=(q.stageEffects||[]).find(x=>x.id===inspect.id);if(!item)return;
+  const eid=input.dataset.choreoEntity;
+  mutate(()=>{
+   const cur=new Set(item.entityIds||[]);
+   if(input.checked)cur.add(eid);else cur.delete(eid);
+   item.entityIds=[...cur];
+  });
+ }
+});
