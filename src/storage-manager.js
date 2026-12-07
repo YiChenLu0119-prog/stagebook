@@ -1,7 +1,49 @@
 /* Unified managed app storage across Browser (IndexedDB), macOS Native, and Electron. */
 (function(){
  const BROWSER_DB='stagebook-managed-v1';
+ const AUTO_SAVE_KEY='stagebook.autosave-enabled';
+ const AUTO_BACKUP_COOLDOWN_MS=5*60*1000;
  let managedDB=null,managedRootHandle=null,managedInfo=null,browserStorageActive=false;
+ let autoSaveTimer=null,lastAutoBackupAt=0;
+
+ function isAutoSaveEnabled(){
+  try{
+   const raw=globalThis.localStorage?.getItem(AUTO_SAVE_KEY);
+   if(raw==='0'||raw==='false')return false;
+   if(raw==='1'||raw==='true')return true;
+  }catch{}
+  return true;
+ }
+ function setAutoSaveEnabled(enabled){
+  try{globalThis.localStorage?.setItem(AUTO_SAVE_KEY,enabled?'1':'0');}catch{}
+  if(!enabled&&autoSaveTimer){clearTimeout(autoSaveTimer);autoSaveTimer=null;}
+  updateStorageBadge();
+ }
+ function scheduleAutoSave(){
+  if(autoSaveTimer){clearTimeout(autoSaveTimer);autoSaveTimer=null;}
+  if(!isAutoSaveEnabled()||!isConnectedToManagedStorage())return;
+  if(typeof restoring!=='undefined'&&restoring)return;
+  autoSaveTimer=setTimeout(async()=>{
+   autoSaveTimer=null;
+   if(!isAutoSaveEnabled()||!isConnectedToManagedStorage()||!dirty)return;
+   if((typeof drag!=='undefined'&&drag)||(typeof timelineDrag!=='undefined'&&timelineDrag)||(typeof playing!=='undefined'&&playing)||(typeof folderSaving!=='undefined'&&folderSaving)||$('#dialog')?.open){
+    scheduleAutoSave();
+    return;
+   }
+   const now=Date.now();
+   const skipBackup=(now-lastAutoBackupAt)<AUTO_BACKUP_COOLDOWN_MS;
+   if(!skipBackup)lastAutoBackupAt=now;
+   try{
+    if(isDesktopManaged()){
+     await saveFolder({silent:true,skipBackup,auto:true});
+    }else if(browserStorageActive){
+     await saveToBrowserStorage({silent:true,skipBackup,auto:true});
+    }
+   }catch(e){
+    console.warn('Auto-save skipped:',e);
+   }
+  },3000);
+ }
 
  function desktopHost(){return globalThis.StagebookDesktop||null;}
  function isDesktopManaged(){return Boolean(desktopHost()?.getStorageInfo);}
@@ -129,12 +171,13 @@
   for(const [key,file]of savedAssets)if(pendingAssets.get(key)===file)pendingAssets.delete(key);
   if(!missing.length&&revision===editVersion){
    dirty=false;
-   $('#saveState').textContent=tr('已保存到应用储存');
+   $('#saveState').textContent=options.auto?tr('已自动保存'):tr('已保存到应用储存');
    $('#saveState').classList.remove('dirty');
    $$('[data-action=save]').forEach(b=>{b.textContent=tr('保存');b.title=tr('保存到应用储存');});
    saveDraft();
   }
   updateStorageBadge();renderAll();
+  if(typeof StagebookTeam!=='undefined')void StagebookTeam.notifyLocalSaved?.();
   if(!options.silent)toast(missing.length?tr('已保存到应用储存，但缺少媒体文件。'):tr('已保存到应用储存。'));
   return true;
  }
@@ -326,6 +369,11 @@
  }
 
  function updateStorageBadge(){
+  const calm=Boolean(isDesktopManaged()&&isConnectedToDesktopStorage()&&isAutoSaveEnabled());
+  if(typeof document!=='undefined'&&document.body?.classList){
+   document.body.classList.toggle('autosave-calm',calm);
+  }
+  if(typeof StagebookTeam!=='undefined')StagebookTeam.updateTeamTopButton?.();
   const badge=$('#storageFooterBadge');if(!badge)return;
   const label=badge.querySelector('[data-storage-badge-label]');
   if(!label)return;
@@ -385,6 +433,7 @@
     </div>
     <code class="storage-path">${esc(stats.path)}</code>
     ${quotaLine}
+    <label class="smallcheck"><input type="checkbox" id="storageAutoSaveToggle" ${isAutoSaveEnabled()?'checked':''}>${esc(tr('编辑后自动保存到应用储存'))}</label>
     <div class="row wrap storage-location-actions">${locationButtons}</div>
    </section>
 
@@ -415,6 +464,10 @@
   </div>
   <input id="storageMergeZipInput" type="file" accept=".zip" hidden>`);
 
+  $('#storageAutoSaveToggle')?.addEventListener('change',e=>{
+   setAutoSaveEnabled(Boolean(e.target.checked));
+   toast(e.target.checked?tr('已开启自动保存到应用储存。'):tr('已关闭自动保存，改完后请手动保存。'));
+  });
   $('#storageSaveNow')?.addEventListener('click',async()=>{try{await saveToManagedStorage();await storageManagerDialog();}catch(e){toast(e.message);}});
   $('#storageReconnect')?.addEventListener('click',async()=>{
    if(dirty&&!await confirmAction(tr('当前有未保存修改，切回应用储存会替换当前工作区。继续？')))return;
@@ -526,6 +579,9 @@
   isDesktopManaged,
   isConnectedToManagedStorage,
   isBrowserStorageActive:()=>browserStorageActive,
+  isAutoSaveEnabled,
+  setAutoSaveEnabled,
+  scheduleAutoSave,
   initManagedStorageOnBoot,
   openManagedDesktopStorage,
   saveToManagedStorage,

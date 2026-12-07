@@ -92,7 +92,10 @@ function renderHumanInspector(){
   const blocked=!initial&&m&&blockedRoute(m.points);
   if(initial)html+=ui`<p class="context-tip">在舞台上拖动这个角色，设置开场位置。</p>`;
   else{
-   const route=ui`<div class="route-choice"><button data-action="human-straight" class="${m&&!m.points.some(p=>p.c1)?'selected':''}">直走</button><button data-action="human-curve" class="${m?.points.some(p=>p.c1)?'selected':''}">绕弯</button><button data-action="human-route" ${!m?'disabled':''}>路径节点</button></div>`;
+   const isCurve=Boolean(m?.points.some(p=>p.c1));
+   const isPoly=Boolean(m&&m.points.length>2&&!isCurve);
+   const isStraight=Boolean(m&&m.points.length===2&&!isCurve);
+   const route=ui`<div class="route-choice"><button data-action="human-straight" class="${isStraight?'selected':''}">直走</button><button data-action="human-polyline" class="${isPoly?'selected':''}">折线</button><button data-action="human-curve" class="${isCurve?'selected':''}">绕弯</button><button data-action="human-route" ${!m?'disabled':''}>路径节点</button></div>${isPoly?ui`<div class="polyline-tools"><button class="tiny" data-action="human-add-corner">＋ 加锐角拐点</button><span class="muted">拖舞台菱形点改角度，双击线段可加拐点</span></div>`:''}`;
    html+=ui`<div class="inspector-movement"><label class="field"><span>这一步怎么做</span><textarea aria-label="本步动作备注" data-human-note="${esc(en.id)}" data-human-cue="${esc(e.cue.id)}" placeholder="例如：慢慢走到中间，先看 Burr，再转向观众。">${esc(m?.notes||'')}</textarea></label>${moveTimingFields(en,e,m)}${route}${blocked?gateRouteFields(m):''}${linkedStepNotes(en.id,e)}</div>`;
   }
   const position=ui`${!initial?ui`<button class="full" data-action="human-reset-move" ${!m?'disabled':''}>回到上一步的位置</button>`:''}
@@ -255,11 +258,27 @@ async function humanAction(a){
  case 'human-via-gate':addGateToRoute();break;
  case 'human-place':{const key=$('#stageZone')?.value,zone=stageZones().find(z=>z.key===key);if(!zone||selected.length!==1)break;const pos=editablePositions();if(!pos)break;pos[selected[0]]={x:zone.x,y:zone.y};snapshot();applyPositions(pos);renderAll();break;}
  case 'human-nudge-left':case 'human-nudge-right':case 'human-nudge-up':case 'human-nudge-down':{const boundary=C.flatten(show().stage.boundary),span=Math.max(...boundary.map(p=>p.x))-Math.min(...boundary.map(p=>p.x)),n=Math.max(.1,span/120);moveSelection(a.endsWith('left')?-n:a.endsWith('right')?n:0,a.endsWith('up')?-n:a.endsWith('down')?n:0);break;}
- case 'human-route':case 'human-straight':case 'human-curve':{
+ case 'human-route':case 'human-straight':case 'human-polyline':case 'human-add-corner':case 'human-curve':{
   if(!e||selected.length!==1)break;const id=selected[0];let m=e.cue.moves.find(m=>m.entityId===id);
   if(a==='human-route'){if(m)inspectObject('move',m.id);break;}
   snapshot();if(!m){const p=C.beforeCue(song(),e.cue.id,id);C.setDestinations(song(),e.cue.id,{[id]:p},linkNext);m=e.cue.moves.find(m=>m.entityId===id);}
-  for(let i=1;i<m.points.length;i++){const b=m.points[i],from=m.points[i-1];if(a==='human-straight'){delete b.c1;delete b.c2;}else{const dx=b.x-from.x,dy=b.y-from.y;b.c1={x:from.x+dx/3-dy*.2,y:from.y+dy/3+dx*.2};b.c2={x:from.x+dx*2/3-dy*.2,y:from.y+dy*2/3+dx*.2};}}
+  if(a==='human-straight'){
+   const start={x:m.points[0].x,y:m.points[0].y},end={x:m.points.at(-1).x,y:m.points.at(-1).y};
+   m.points=[start,end];
+  }else if(a==='human-polyline'){
+   C.convertToPolyline(m.points,show().stage);
+   toast(tr('已切换为折线走位；拖动舞台菱形拐点可自由拐出锐角，双击线段可继续加拐点。'));
+  }else if(a==='human-add-corner'){
+   let best=1,bestLen=-1;
+   for(let i=1;i<m.points.length;i++){
+    const d=Math.hypot(m.points[i].x-m.points[i-1].x,m.points[i].y-m.points[i-1].y);
+    if(d>bestLen){bestLen=d;best=i;}
+   }
+   C.insertSharpCorner(m.points,best,null,show().stage);
+   toast(tr('已添加锐角拐点；拖动舞台菱形点调整拐角，双击拐点可删除。'));
+  }else{
+   for(let i=1;i<m.points.length;i++){const b=m.points[i],from=m.points[i-1];const dx=b.x-from.x,dy=b.y-from.y;b.c1={x:from.x+dx/3-dy*.2,y:from.y+dy/3+dx*.2};b.c2={x:from.x+dx*2/3-dy*.2,y:from.y+dy*2/3+dx*.2};}
+  }
   stagePhase='end';changed();inspect={type:'entity',id};renderAll();break;
  }
  case 'human-reset-move':{if(!e||selected.length!==1)break;const id=selected[0],m=e.cue.moves.find(m=>m.entityId===id);if(!m)break;snapshot();const p=C.beforeCue(song(),e.cue.id,id);C.setDestinations(song(),e.cue.id,{[id]:p},linkNext);m.points=[{...p},{...p}];changed();renderAll();break;}

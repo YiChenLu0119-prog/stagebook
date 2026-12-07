@@ -36,6 +36,32 @@
     if(!Array.isArray(points)||index<=0||index>=points.length-1)return false;
     points.splice(index,1);delete points[index].c1;delete points[index].c2;return true;
   }
+  function insertSharpCorner(points,index,pos=null,stage=null){
+    if(!Array.isArray(points)||index<1||index>=points.length)return -1;
+    const a=points[index-1],b=points[index];
+    if(!point(a)||!point(b))return -1;
+    delete b.c1;delete b.c2;
+    const round1=n=>Math.round(n*10)/10;
+    let corner;
+    if(point(pos)){
+      corner={x:round1(pos.x),y:round1(pos.y)};
+    }else{
+      const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+      const offset=len>1?Math.max(4,Math.min(18,len*.24)):8;
+      const nx=len>1e-6?-dy/len:0,ny=len>1e-6?dx/len:1;
+      const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+      const candidates=[1,-1,.5,-.5,0].map(f=>({x:round1(mx+nx*offset*f),y:round1(my+ny*offset*f)}));
+      corner=(stage&&candidates.find(c=>allowed(c,stage)))||candidates[0];
+    }
+    points.splice(index,0,corner);
+    return index;
+  }
+  function convertToPolyline(points,stage=null){
+    if(!Array.isArray(points)||points.length<2)return -1;
+    for(const p of points){delete p.c1;delete p.c2;}
+    if(points.length===2)return insertSharpCorner(points,1,null,stage);
+    return Math.floor(points.length/2);
+  }
   function flatten(points, close=false) {
     if (!Array.isArray(points) || !points.length || !points.every(point)) return [];
     const out = [{x:points[0].x,y:points[0].y}];
@@ -339,6 +365,6 @@
     if(!ref)return {start:annotation.start,end:annotation.end,missing:false};
     const source=noteSource(show,ref);return {start:source.start,end:source.end,missing:source.missing};
   }
-  const api={rehearsalVideoMimes,clone,id,finite,point,segment,bendSegment,insertRoutePoint,removeRoutePoint,flatten,along,path,inside,crosses,allowed,events,moveEvent,moveEvents,cuePlaybackEnd,position,beforeCue,cuePosition,setDestinations,setInitialPositions,removeActions,total,issues,checkStructure,validVocalNote,safePath,newSong,newShow,dataFingerprint,showFingerprint,handoffState,checkRehearsalMetadata,noteSource,annotationRange};
+  const api={rehearsalVideoMimes,clone,id,finite,point,segment,bendSegment,insertRoutePoint,removeRoutePoint,insertSharpCorner,convertToPolyline,flatten,along,path,inside,crosses,allowed,events,moveEvent,moveEvents,cuePlaybackEnd,position,beforeCue,cuePosition,setDestinations,setInitialPositions,removeActions,total,issues,checkStructure,validVocalNote,safePath,newSong,newShow,dataFingerprint,showFingerprint,handoffState,checkRehearsalMetadata,noteSource,annotationRange};
   root.StageCore=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

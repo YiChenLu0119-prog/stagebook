@@ -101,7 +101,7 @@ async function saveWork(){
  $('#connectSaveFolder').onclick=async()=>{closeModal();try{await saveFolder();}catch(e){toast(e.message);}};
 }
 let folderSaving=false;
-async function saveFolder(){
+async function saveFolder(options={}){
  if(folderSaving)return;
  if(!window.showDirectoryPicker){exportDialog();toast(tr('此浏览器采用导出演出包保存。'));return;}
  folderSaving=true;const revision=editVersion,savedLibrary=C.clone(lib),savedAssets=new Map(pendingAssets);let dir=rootDir,parent=appRootDir;try{if(!dir){const picked=await showDirectoryPicker({mode:'readwrite'});if(await diskText(picked,'manifest.json')!==null){dir=picked;parent=null;}else{parent=picked;dir=await picked.getDirectoryHandle('演出资料',{create:true});}}else if(await dir.queryPermission({mode:'readwrite'})!=='granted'&&await dir.requestPermission({mode:'readwrite'})!=='granted')return;
@@ -111,13 +111,13 @@ async function saveFolder(){
   const canonical=textFiles(savedLibrary.shows),files=parent?dataPackageFiles(canonical):canonical,missing=[],audioFiles=new Map();
   const mediaRefs=libraryMediaReferences(savedLibrary.shows);
   for(const ref of mediaRefs){const key=ref.key,f=await resourceFile(key);if(f){audioFiles.set(key,f);if(!same||pendingAssets.has(key)||!resources.has(key))files.set(key,f);}else if(!same||!resources.has(key))missing.push(ref.label);}
-  if(missing.length&&!await confirmAction(tr('这些媒体文件未连接：')+missing.join('、')+tr('。仍保存走台和歌词，保留文件引用？')))return;
+  if(missing.length&&!options.silent&&!await confirmAction(tr('这些媒体文件未连接：')+missing.join('、')+tr('。仍保存走台和歌词，保留文件引用？')))return;
   await embedPackageAudio(canonical,audioFiles,mediaRefs);
   if(parent)for(const [path,value]of canonical)if(path.endsWith('.stagebook.js'))files.set(path,value);
-  if(oldManifest){const stamp=new Date().toISOString().replace(/[:.]/g,'-');const existing=await walkDirectory(dir);for(const [path,h]of existing)if(path.endsWith('.json')&&!path.startsWith('backups/'))await writeDisk(dir,`backups/${stamp}/${path}`,await(await h.getFile()).text());}
+  if(oldManifest&&!options.skipBackup){const stamp=new Date().toISOString().replace(/[:.]/g,'-');const existing=await walkDirectory(dir);for(const [path,h]of existing)if(path.endsWith('.json')&&!path.startsWith('backups/'))await writeDisk(dir,`backups/${stamp}/${path}`,await(await h.getFile()).text());}
   for(const [path,value]of files)if(typeof value!=='string')await writeDisk(dir,path,value);
   for(const [path,value]of files)if(typeof value==='string'&&path!=='manifest.json')await writeDisk(dir,path,value);if(parent){const entries=neatPackageFiles(canonical),html=entries.get('Stagebook.html')||entries.get('走台本.html'),name=await diskText(parent,'走台本.html')!==null?'走台本.html':entries.has('Stagebook.html')?'Stagebook.html':'走台本.html';await writeDisk(parent,name,html);}await writeDisk(dir,'manifest.json',files.get('manifest.json'));
-  rootDir=dir;appRootDir=parent;diskSnapshots=new Map([...files].filter(([k,v])=>k.endsWith('.json')&&typeof v==='string'&&!k.endsWith('schema.json')));resources=await walkDirectory(dir);for(const [key,file]of savedAssets)if(pendingAssets.get(key)===file)pendingAssets.delete(key);if(!missing.length&&revision===editVersion)clean();renderAll();if(typeof StagebookDesktopBridge!=='undefined'){StagebookDesktopBridge.recordDesktopRecent();StagebookDesktopBridge.syncDesktopState();}toast(missing.length?tr('走台已保存，但缺少媒体文件。补齐后请重新保存。'):revision===editVersion?tr('已保存到 ')+dir.name:tr('文件已保存；保存期间的新修改仍需保存。'));
+  rootDir=dir;appRootDir=parent;diskSnapshots=new Map([...files].filter(([k,v])=>k.endsWith('.json')&&typeof v==='string'&&!k.endsWith('schema.json')));resources=await walkDirectory(dir);for(const [key,file]of savedAssets)if(pendingAssets.get(key)===file)pendingAssets.delete(key);if(!missing.length&&revision===editVersion){clean();if(options.auto)$('#saveState').textContent=tr('已自动保存');}renderAll();if(typeof StagebookDesktopBridge!=='undefined'){StagebookDesktopBridge.recordDesktopRecent();StagebookDesktopBridge.syncDesktopState();}if(typeof StagebookTeam!=='undefined')void StagebookTeam.notifyLocalSaved?.();if(!options.silent||missing.length)toast(missing.length?tr('走台已保存，但缺少媒体文件。补齐后请重新保存。'):revision===editVersion?tr('已保存到 ')+dir.name:tr('文件已保存；保存期间的新修改仍需保存。'));
  }catch(e){if(e.name==='AbortError')toast(tr('未选择文件夹；仍可下载演出包保存。'));else throw e;}finally{folderSaving=false;}
 }
 async function reloadFolder(){

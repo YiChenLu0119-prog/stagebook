@@ -13,3 +13,32 @@ for(const audience of ['south','north','east','west']){
  assert(ctx.api.stageRegion(zones.find(z=>z.key==='2-1')).startsWith('前中'));
 }
 console.log('PASS: direct curve dragging keeps endpoints fixed and follows the pointer; nine stage areas remain valid for all audience directions');
+
+// Sharp-corner polyline movement (acute-angle turns inside a single step)
+{
+ const show2=C.newShow();
+ const pts=[{x:-20,y:0},{x:20,y:0,c1:{x:-6,y:-14},c2:{x:6,y:-14}}];
+ const idx=C.convertToPolyline(pts,show2.stage);
+ assert.equal(idx,1);
+ assert.equal(pts.length,3);
+ assert.equal(pts.some(p=>p.c1||p.c2),false,'Polyline must have zero curve control points');
+ assert(C.allowed(pts[1],show2.stage),'Auto-inserted sharp corner stays inside stage');
+ assert(!C.path(pts).includes('C '),'SVG path uses straight L segments only');
+
+ const acute=[{x:-20,y:10},{x:20,y:10}];
+ C.insertSharpCorner(acute,1,{x:20,y:-10});
+ assert.equal(acute.length,3);
+ acute[2]={x:-10,y:8};
+ const leg1=Math.hypot(40,-20),leg2=Math.hypot(-30,18),totalLen=leg1+leg2;
+ const atCorner=C.along(acute,leg1/totalLen);
+ assert(Math.abs(atCorner.x-20)<0.05 && Math.abs(atCorner.y-(-10))<0.05,'Actor passes cleanly through sharp vertex');
+ const midLeg1=C.along(acute,(leg1*0.5)/totalLen);
+ assert(Math.abs(midLeg1.x-0)<0.05 && Math.abs(midLeg1.y-0)<0.05,'Actor travels straight along leg 1');
+ const midLeg2=C.along(acute,(leg1+leg2*0.5)/totalLen);
+ assert(Math.abs(midLeg2.x-5)<0.05 && Math.abs(midLeg2.y-(-1))<0.05,'Actor travels straight along leg 2 after sharp turn');
+
+ C.insertSharpCorner(acute,2,{x:0,y:12});
+ assert.equal(acute.length,4);
+ assert.equal(C.path(acute).split(' L ').length,4);
+ console.log('PASS: sharp-corner polyline routes (acute turns, multi-corner single-step paths, uniform arc-length travel, in-stage placement)');
+}

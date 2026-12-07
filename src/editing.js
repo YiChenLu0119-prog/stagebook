@@ -88,6 +88,18 @@ function insertSelectedRoutePoint(context=null){
  const n=routeNode(),use=context?.moveId===m.id&&context.segment>0&&context.segment<m.points.length,segment=use?context.segment:Math.min(m.points.length-1,n?n.index+1:m.points.length-1),t=use?context.t:.5;let index;
  mutate(()=>{index=C.insertRoutePoint(m.points,segment,t);},false);if(index<0)return;inspect={type:'move',id:m.id};selected=[m.entityId];selectedRouteNode={songId,moveId:m.id,index,key:'point'};renderAll();toast(tr('已添加经过点，直接拖动它改路线。'));
 }
+function insertSharpCornerAt(context=null){
+ if(!canEdit())return;const m=editedMove();if(!m)return toast(tr('先选择一个有路线的演员。'));
+ const use=context?.moveId===m.id&&context.segment>0&&context.segment<m.points.length;
+ const segment=use?context.segment:m.points.length-1;
+ const pos=use&&C.point(context.point)?context.point:null;
+ let index=-1;
+ mutate(()=>{index=C.insertSharpCorner(m.points,segment,pos,show().stage);},false);
+ if(index<0)return;
+ selected=[m.entityId];
+ if(inspect.type==='move')selectedRouteNode={songId,moveId:m.id,index,key:'point'};
+ renderAll();toast(tr('已添加锐角拐点；拖动舞台菱形点调整拐角，双击拐点可删除。'));
+}
 function deleteSelectedMovement(){
  if(!canEdit())return;const e=selectedEvent();if(!e||tool==='initial')return toast(tr('先选择一个走台步骤。'));
  const ids=inspect.type==='move'&&editedMove()?[editedMove().entityId]:[...selected];if(!ids.length)return toast(tr('先选择演员或行动色条。'));
@@ -144,6 +156,7 @@ async function editingAction(a){
  case 'edit-delete-node':deleteSelectedRouteNode();break;
  case 'edit-insert-node':insertSelectedRoutePoint();break;
  case 'edit-insert-node-here':insertSelectedRoutePoint(contextMenuData);break;
+ case 'edit-insert-corner-here':insertSharpCornerAt(contextMenuData);break;
  case 'edit-delete-movement':deleteSelectedMovement();break;
  case 'edit-path':openPathEditor();break;
  case 'edit-finish-path':finishPathEditing();break;
@@ -170,8 +183,8 @@ function showContextMenu(title,items,x,y,data={}){
 function stepMenu(){return[menuItem(tr('预览本步'),'human-preview',tr('Shift 空格')),menuItem(tr('重命名'),'edit-rename-step','F2'),menuItem(tr('复制步骤'),'edit-duplicate-step','⌘/Ctrl D'),menuItem(tr('复制到播放指针'),'edit-copy-to-playhead'),menuItem(song().mode==='timed'?tr('在当前时间添加动作'):tr('在后面加一步'),'human-next-step','N'),...(song().mode==='steps'?[menuItem(tr('前移一步'),'cue-up'),menuItem(tr('后移一步'),'cue-down')]:[]),null,menuItem(tr('删除本步'),'edit-delete-step','Delete')];}
 function rehearsalMenu(){return[menuItem(tr('播放 / 暂停'),'play',tr('空格')),menuItem(tr('上一步'),'previous','['),menuItem(tr('下一步'),'next',']'),menuItem(tr('快捷键'),'edit-shortcuts','?')];}
 function actorMenu(){const m=editedMove();return[menuItem(tr('编辑本步动作'),'edit-actor-details'),menuItem(tr('调整移动时间'),'edit-timing','',!m),menuItem(tr('编辑路径节点'),'edit-path','E',!m),menuItem(tr('复制站位'),'human-copy','⌘/Ctrl C'),menuItem(tr('粘贴站位'),'human-paste','⌘/Ctrl V',!formationClipboard),...(selected.length>1?[menuItem(tr('排成横排'),'human-align-horizontal'),menuItem(tr('排成竖排'),'human-align-vertical')]:[]),null,menuItem(tr('删除本步行动'),'edit-delete-movement','Delete',!selectedEvent()||tool==='initial')];}
-function routeMenu(){const n=routeNode(),m=editedMove(),canDelete=n&&(n.key!=='point'||n.index>0&&n.index<m.points.length-1);return[menuItem(tr('添加经过点'),'edit-insert-node-here'),menuItem(tr('编辑路径节点'),'edit-path','E'),...(n?[menuItem(n.key==='point'?tr('删除此经过点'):tr('清除弯度控制点'),'edit-delete-node','Delete',!canDelete)]:[]),menuItem(tr('改为直走'),'human-straight'),menuItem(tr('改为绕弯'),'human-curve'),menuItem(tr('调整移动时间'),'edit-timing'),null,menuItem(tr('删除本步这次行动'),'edit-delete-movement')];}
-function nearestRoutePoint(move,p){let result={moveId:move.id,segment:1,t:.5},best=Infinity;for(let index=1;index<move.points.length;index++)for(let j=1;j<40;j++){const t=j/40,q=C.segment(move.points[index-1],move.points[index],t),d=Math.hypot(q.x-p.x,q.y-p.y);if(d<best){best=d;result={moveId:move.id,segment:index,t};}}return result;}
+function routeMenu(){const n=routeNode(),m=editedMove(),canDelete=n&&(n.key!=='point'||n.index>0&&n.index<m.points.length-1);return[menuItem(tr('添加锐角拐点'),'edit-insert-corner-here'),menuItem(tr('添加经过点'),'edit-insert-node-here'),menuItem(tr('编辑路径节点'),'edit-path','E'),...(n?[menuItem(n.key==='point'?tr('删除此经过点'):tr('清除弯度控制点'),'edit-delete-node','Delete',!canDelete)]:[]),menuItem(tr('改为直走'),'human-straight'),menuItem(tr('改为折线'),'human-polyline'),menuItem(tr('改为绕弯'),'human-curve'),menuItem(tr('调整移动时间'),'edit-timing'),null,menuItem(tr('删除本步这次行动'),'edit-delete-movement')];}
+function nearestRoutePoint(move,p){let result={moveId:move.id,segment:1,t:.5,point:p},best=Infinity;for(let index=1;index<move.points.length;index++)for(let j=1;j<40;j++){const t=j/40,q=C.segment(move.points[index-1],move.points[index],t),d=Math.hypot(q.x-p.x,q.y-p.y);if(d<best){best=d;result={moveId:move.id,segment:index,t,point:q};}}return result;}
 function selectMoveForContext(moveId){const cue=song().cues.find(c=>c.moves.some(m=>m.id===moveId));if(!cue)return null;pause();selectedCue=cue.id;tool='select';stagePhase='end';const m=cue.moves.find(m=>m.id===moveId);selected=[m.entityId];inspect={type:'move',id:m.id};selectedRouteNode=null;renderAll();return m;}
 function openEditingContext(ev){
  if(isTypingTarget(ev.target)||$('#dialog').open)return;const target=ev.target,card=target.closest?.('[data-human-step]'),bar=target.closest?.('[data-timeline-bar]'),handle=target.closest?.('[data-handle]'),route=target.closest?.('[data-bend],[data-obj="move"]'),actor=target.closest?.('#stage [data-entity]'),nodeRow=target.closest?.('.route-node-row'),stage=target.closest?.('#stage'),lane=target.closest?.('#bottomContent [data-seek]');

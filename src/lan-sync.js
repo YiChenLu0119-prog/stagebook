@@ -5,9 +5,44 @@
   const MAX_STAGE_ASSET_BYTES = 50 * 1024 * 1024;
   const CLIENT_NAME_KEY = 'stagebook.team-client-name';
   const CLIENT_ID_KEY = 'stagebook.team-client-id';
+  const AUTO_PUSH_KEY = 'stagebook.lan-autopush';
+  const STATION_KEY_PREFIX = 'stagebook.team-station.';
+
+  function loadBoolPref(key, fallback) {
+    try {
+      const raw = globalThis.localStorage?.getItem(key);
+      if (raw === '0' || raw === 'false') return false;
+      if (raw === '1' || raw === 'true') return true;
+    } catch {}
+    return fallback;
+  }
+
+  function saveBoolPref(key, value) {
+    try { globalThis.localStorage?.setItem(key, value ? '1' : '0'); } catch {}
+  }
+
+  function loadStationPref(sid) {
+    if (!sid) return null;
+    try {
+      const raw = globalThis.localStorage?.getItem(STATION_KEY_PREFIX + sid);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.kind === 'string') return parsed;
+    } catch {}
+    return null;
+  }
+
+  function saveStationPref(sid, pref) {
+    if (!sid) return;
+    try {
+      if (pref) globalThis.localStorage?.setItem(STATION_KEY_PREFIX + sid, JSON.stringify(pref));
+      else globalThis.localStorage?.removeItem(STATION_KEY_PREFIX + sid);
+    } catch {}
+  }
 
   let hostStatus = null;
   let hostFollowEnabled = true;
+  let hostAutoPushOnSave = loadBoolPref(AUTO_PUSH_KEY, true);
   let selectedHostUrl = '';
   let hostSyncTimer = null;
   let lastBroadcastState = null;
@@ -31,6 +66,7 @@
     showTitle: '',
     songTitle: '',
     followDirector: true,
+    syncAudio: false,
     hostFollowEnabled: true,
     pendingLibraryUpdate: false,
     autoplayBlocked: false,
@@ -421,10 +457,10 @@
     }
   }
 
-  async function pushUpdateToRoom(summary = '') {
+  async function pushUpdateToRoom(summary = '', options = {}) {
     const host = desktopHost();
     if (!isHosting() || !host?.lanUpdateLibrary) {
-      toast(tr('尚未开启局域网排练房。'));
+      if (!options.silent) toast(tr('尚未开启局域网排练房。'));
       return false;
     }
     if (hostBusy) return false;
@@ -446,16 +482,25 @@
       }
       broadcastHostStateIfNeeded(true);
       const count = Array.isArray(hostStatus?.clients) ? hostStatus.clients.length : 0;
-      toast(ui`已推送最新走台到排练房（${count} 人在线）。`);
+      if (!options.silent) {
+        toast(ui`已推送最新走台到排练房（${count} 人在线）。`);
+      } else if (count > 0) {
+        toast(ui`已自动同步最新走台给 ${count} 位在线成员。`);
+      }
       renderTeamBar();
       refreshTeamModalIfOpen({ clientsOnly: true });
       return true;
     } catch (err) {
-      toast(err?.message || tr('推送走台到排练房失败。'));
+      if (!options.silent) toast(err?.message || tr('推送走台到排练房失败。'));
       return false;
     } finally {
       hostBusy = false;
     }
+  }
+
+  async function notifyLocalSaved() {
+    if (!isHosting() || !hostAutoPushOnSave) return false;
+    return pushUpdateToRoom('', { silent: true });
   }
 
   async function stopHosting() {
@@ -713,24 +758,32 @@
     }
 
     if (!playing) {
-      let audioFailed = false;
-      try {
-        await play(true, false);
-      } catch {
-        audioFailed = true;
-      }
-      if (gen !== stateSyncGen || !clientState.connected) return;
-
-      if (!playing) {
-        const hasAudio = typeof audioPlayable === 'function' ? audioPlayable() : Boolean(song()?.audio);
-        if (hasAudio || audioFailed) {
-          clientState.autoplayBlocked = true;
-        }
+      // Default to silent visual sync during live rehearsal follow so multiple phones never echo against studio PA speakers
+      if (!clientState.syncAudio) {
+        clientState.autoplayBlocked = false;
         try {
           await play(true, true);
         } catch {}
       } else {
-        clientState.autoplayBlocked = false;
+        let audioFailed = false;
+        try {
+          await play(true, false);
+        } catch {
+          audioFailed = true;
+        }
+        if (gen !== stateSyncGen || !clientState.connected) return;
+
+        if (!playing) {
+          const hasAudio = typeof audioPlayable === 'function' ? audioPlayable() : Boolean(song()?.audio);
+          if (hasAudio || audioFailed) {
+            clientState.autoplayBlocked = true;
+          }
+          try {
+            await play(true, true);
+          } catch {}
+        } else {
+          clientState.autoplayBlocked = false;
+        }
       }
     }
     renderTeamBar();
@@ -939,6 +992,15 @@
       lastSentMetaSig = '';
 
       await applyRemoteLibrary(remoteLib, { preserveView: false, info });
+      const savedStation = loadStationPref(showId);
+      if (options.auto) {
+        if (savedStation) {
+          applyClientStation(savedStation, { save: false });
+        } else {
+          // Enter clean read-only Walkthrough immediately so cast never accidentally edits blocking on their phone
+          applyClientStation({ kind: 'browse' }, { save: false });
+        }
+      }
       openClientEventStream();
       syncClientMeta(true);
 
@@ -947,7 +1009,11 @@
       }
 
       renderTeamBar();
-      if (!options.auto && isTeamModalOpen()) refreshTeamModalIfOpen();
+      if (options.auto && !savedStation && !options.skipRolePicker) {
+        showClientStationPicker();
+      } else if (!options.auto && isTeamModalOpen()) {
+        refreshTeamModalIfOpen();
+      }
       toast(ui`已加入排练房：${show()?.title || info?.showTitle || tr('当前演出')}`);
       return true;
     } catch (err) {
@@ -1079,11 +1145,105 @@
     return false;
   }
 
+  function applyClientStation(pref, options = {}) {
+    if (!pref) return;
+    if (options.save !== false && showId) saveStationPref(showId, pref);
+    if (pref.kind === 'lighting') {
+      if (typeof singing !== 'undefined' && singing && typeof exitSinging === 'function') exitSinging();
+      if (typeof songVideoOpen !== 'undefined' && songVideoOpen && typeof leaveSongVideo === 'function') leaveSongVideo();
+      if (typeof openReminder === 'function') openReminder();
+    } else if (pref.kind === 'sing') {
+      if (typeof reminderOpen !== 'undefined' && reminderOpen && typeof leaveReminder === 'function') leaveReminder();
+      if (typeof songVideoOpen !== 'undefined' && songVideoOpen && typeof leaveSongVideo === 'function') leaveSongVideo();
+      if (typeof enterSinging === 'function') enterSinging();
+    } else {
+      if (typeof reminderOpen !== 'undefined' && reminderOpen && typeof leaveReminder === 'function') leaveReminder();
+      if (typeof singing !== 'undefined' && singing && typeof exitSinging === 'function') exitSinging();
+      if (typeof songVideoOpen !== 'undefined' && songVideoOpen && typeof leaveSongVideo === 'function') leaveSongVideo();
+      rehearsal = true;
+      stagePhase = 'live';
+      tool = 'select';
+      if (pref.kind === 'actor' && pref.actorId && song()?.castIds?.includes(pref.actorId)) {
+        focusActor = pref.actorId;
+      } else if (song()?.castIds?.length && !song().castIds.includes(focusActor)) {
+        focusActor = song().castIds[0];
+      }
+      renderAll();
+    }
+    syncClientMeta(true);
+    renderTeamBar();
+  }
+
+  function showClientStationPicker() {
+    if (typeof modal !== 'function') return;
+    injectTeamStyles();
+    const q = song();
+    const cast = (q?.castIds || []).map((id) => entity(id)).filter(Boolean);
+    const castButtons = cast.map((en) => {
+      const color = typeof safeColor === 'function' ? safeColor(en.color) : '#d4a84b';
+      const label = en.label || (en.name || '?').slice(0, 2);
+      return `<button type="button" class="team-station-actor${en.id === focusActor ? ' selected' : ''}" data-station-actor="${esc(en.id)}"><span class="team-station-dot" style="background:${color}" aria-hidden="true">${esc(label)}</span><span>${esc(en.name)}</span></button>`;
+    }).join('');
+    modal(tr('选择我在本场的身份'), `<div id="teamStationModal" class="team-modal">
+      <p class="muted" style="margin:0">${esc(tr('选一次你的角色或岗位，舞台会只高亮你的走位和提示，且不会误改导演走台。'))}</p>
+      ${cast.length ? `<div class="team-station-grid">${castButtons}</div>` : ''}
+      <div class="team-station-crew">
+        <button type="button" id="teamStationLighting">${esc(tr('灯光台（进灯光提示）'))}</button>
+        <button type="button" id="teamStationSing">${esc(tr('练歌（大字歌词）'))}</button>
+      </div>
+      <p class="footer-note" style="margin:0">${esc(tr('排练厅联排时默认静音跟排，避免多台手机外放回声；戴耳机可在详情里开启本机伴奏。'))}</p>
+      <div class="dialogactions"><button type="button" id="teamStationSkip">${esc(tr('先直接看走台'))}</button></div>
+    </div>`);
+
+    $$('[data-station-actor]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const actorId = btn.dataset.stationActor;
+        closeModal();
+        applyClientStation({ kind: 'actor', actorId }, { save: true });
+      });
+    });
+    $('#teamStationLighting')?.addEventListener('click', () => {
+      closeModal();
+      applyClientStation({ kind: 'lighting' }, { save: true });
+    });
+    $('#teamStationSing')?.addEventListener('click', () => {
+      closeModal();
+      applyClientStation({ kind: 'sing' }, { save: true });
+    });
+    $('#teamStationSkip')?.addEventListener('click', () => {
+      closeModal();
+      applyClientStation({ kind: 'browse' }, { save: true });
+    });
+  }
+
+  function updateTeamTopButton() {
+    const btn = typeof document !== 'undefined' ? $('#teamTopButton') : null;
+    if (!btn) return;
+    const showBtn = isHostSupported() || isHosting() || isConnectedClient();
+    btn.classList.toggle('hidden', !showBtn);
+    if (!showBtn) return;
+    const autoSaveCalm = Boolean(typeof StagebookStorage !== 'undefined' && StagebookStorage.isConnectedToManagedStorage?.() && StagebookStorage.isAutoSaveEnabled?.());
+    btn.classList.toggle('gold', (isHostSupported() && autoSaveCalm) || isHosting());
+    btn.classList.toggle('live', isHosting() || isConnectedClient());
+    if (isHosting()) {
+      const count = Array.isArray(hostStatus?.clients) ? hostStatus.clients.length : 0;
+      btn.textContent = count > 0 ? ui`排练房 · ${count}` : tr('排练房');
+      btn.title = ui`排练房运行中 · 口令 ${hostStatus.token || ''} · ${count} 人在线`;
+    } else if (isConnectedClient()) {
+      btn.textContent = tr('排练房');
+      btn.title = tr('已连接排练房');
+    } else {
+      btn.textContent = tr('排练房');
+      btn.title = tr('团队同步与排练房');
+    }
+  }
+
   // =========================================================================
   // 3. Live Status Bar (#teamSyncBar)
   // =========================================================================
 
   function renderTeamBar() {
+    updateTeamTopButton();
     if (isConnectedClient()) syncClientMeta(false);
     const bar = typeof document !== 'undefined' ? $('#teamSyncBar') : null;
     if (!bar) return;
@@ -1115,9 +1275,12 @@
 
     if (isConnectedClient()) {
       bar.classList.remove('hidden');
+      const followLabel = clientState.followDirector
+        ? (clientState.syncAudio ? tr('跟随导演中') : tr('静音跟排中'))
+        : tr('自由查看中');
       const statusText = clientState.reconnecting
         ? tr('排练房重连中…')
-        : ui`已连入排练房 · ${clientState.followDirector ? tr('跟随导演中') : tr('自由查看中')}`;
+        : ui`已连入排练房 · ${followLabel}`;
       bar.innerHTML =
         `<span class="team-sync-dot${clientState.reconnecting ? ' warn' : ''}" aria-hidden="true"></span>` +
         `<span class="team-sync-summary">${esc(statusText)}</span>` +
@@ -1125,6 +1288,7 @@
         `<span class="team-sync-actions">` +
         (clientState.autoplayBlocked ? `<button id="teamBarUnlockAudio" class="gold">${esc(tr('点击解锁音频'))}</button>` : '') +
         (clientState.pendingLibraryUpdate ? `<button id="teamBarSyncUpdate" class="gold">${esc(tr('有新版走台 · 点击同步'))}</button>` : '') +
+        `<button id="teamBarStation">${esc(tr('切换身份'))}</button>` +
         `<button id="teamBarToggleFollow">${esc(clientState.followDirector ? tr('暂停跟随') : tr('跟随导演'))}</button>` +
         `<button id="teamBarSaveOffline">${esc(tr('离线保存'))}</button>` +
         `<button id="teamBarDetails">${esc(tr('详情'))}</button>` +
@@ -1132,6 +1296,7 @@
 
       $('#teamBarUnlockAudio')?.addEventListener('click', () => { void unlockClientAudio(); });
       $('#teamBarSyncUpdate')?.addEventListener('click', () => { void syncPendingLibraryUpdate(); });
+      $('#teamBarStation')?.addEventListener('click', () => { showClientStationPicker(); });
       $('#teamBarToggleFollow')?.addEventListener('click', () => {
         clientState.followDirector = !clientState.followDirector;
         renderTeamBar();
@@ -1208,8 +1373,10 @@
       </div>
       <code class="storage-path">${esc(clientState.baseUrl)} · ${esc(tr('口令'))} ${esc(clientState.token)}</code>
       <label class="smallcheck"><input type="checkbox" id="teamClientFollow" ${clientState.followDirector ? 'checked' : ''}>${esc(tr('跟随导演播放与切歌'))}</label>
+      <label class="smallcheck"><input type="checkbox" id="teamClientSyncAudio" ${clientState.syncAudio ? 'checked' : ''}>${esc(tr('跟随时本机出声（仅戴耳机时开启）'))}</label>
       ${clientState.autoplayBlocked ? `<button id="teamClientUnlockAudio" class="gold full">${esc(tr('点击解锁音频播放'))}</button>` : ''}
       <div class="row wrap">
+        <button id="teamClientStation">${esc(tr('切换身份'))}</button>
         <button id="teamClientSync" class="${clientState.pendingLibraryUpdate ? 'gold' : ''}">${esc(tr('同步最新走台'))}</button>
         <button id="teamClientSaveOffline">${esc(tr('离线保存到本机'))}</button>
         <button id="teamClientDisconnect" class="danger">${esc(tr('断开连接'))}</button>
@@ -1244,6 +1411,7 @@
                   <button id="teamCopyUrl" class="tiny">${esc(tr('复制链接'))}</button>
                 </div>
                 <label class="smallcheck"><input type="checkbox" id="teamHostFollow" ${hostFollowEnabled ? 'checked' : ''}>${esc(tr('同步播放头与曲目'))}</label>
+                <label class="smallcheck"><input type="checkbox" id="teamHostAutoPush" ${hostAutoPushOnSave ? 'checked' : ''}>${esc(tr('保存时自动同步给全员'))}</label>
                 <button id="teamHostPush" class="gold full">${esc(tr('推送当前修改给全员'))}</button>
               </div>
             </div>
@@ -1389,6 +1557,10 @@
       hostFollowEnabled = Boolean(ev.target.checked);
       broadcastHostStateIfNeeded(true);
     });
+    $('#teamHostAutoPush')?.addEventListener('change', (ev) => {
+      hostAutoPushOnSave = Boolean(ev.target.checked);
+      saveBoolPref(AUTO_PUSH_KEY, hostAutoPushOnSave);
+    });
     $('#teamHostUrlSelect')?.addEventListener('change', (ev) => {
       selectedHostUrl = ev.target.value;
       const qrBox = $('#teamQrBox');
@@ -1416,6 +1588,18 @@
       if (clientState.followDirector && clientState.lastDirectorState) {
         void applyDirectorPlaybackState(clientState.lastDirectorState);
       }
+    });
+    $('#teamClientSyncAudio')?.addEventListener('change', (ev) => {
+      clientState.syncAudio = Boolean(ev.target.checked);
+      clientState.autoplayBlocked = false;
+      renderTeamBar();
+      if (clientState.followDirector && clientState.lastDirectorState?.playing) {
+        if (playing) pause();
+        void applyDirectorPlaybackState(clientState.lastDirectorState);
+      }
+    });
+    $('#teamClientStation')?.addEventListener('click', () => {
+      showClientStationPicker();
     });
     $('#teamClientUnlockAudio')?.addEventListener('click', () => {
       void unlockClientAudio();
@@ -1590,11 +1774,15 @@
     stagePendingMedia,
     startHosting,
     pushUpdateToRoom,
+    notifyLocalSaved,
     stopHosting,
     onHostStatusEvent,
     remoteAssetURL,
     remoteAssetHandle,
     joinRoom,
+    applyClientStation,
+    showClientStationPicker,
+    updateTeamTopButton,
     pullLatestLibrary,
     saveConnectedRoomOffline,
     disconnectClient,
