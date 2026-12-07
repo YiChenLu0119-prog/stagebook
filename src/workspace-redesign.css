@@ -970,6 +970,30 @@ body.autosave-calm .topbar>button[data-action="save"]:hover{color:var(--text);bo
  border-color:#fff2c2;color:#fff;font-size:13px;box-shadow:0 0 10px #e2a63477
 }
 .choreo-hit-pin.active{outline:2px solid #fff;outline-offset:1px}
+.tap-dance-group{
+ display:inline-flex;align-items:center;gap:4px;padding:2px;border-radius:8px;
+ background:color-mix(in srgb,var(--desk) 70%,#665a9a 22%);border:1px solid #8a7ec466
+}
+.choreo-clip.choreo-dance{overflow:visible}
+.choreo-beat-dot{
+ position:absolute;top:50%;width:11px;height:11px;z-index:4;
+ transform:translate(-50%,-50%) rotate(45deg);border-radius:2px;
+ background:linear-gradient(135deg,#ffe28a,#e29b1e);border:1.5px solid #3c2607;
+ box-shadow:0 0 8px #f5b93b99;cursor:ew-resize;touch-action:none
+}
+.choreo-beat-dot:hover{transform:translate(-50%,-50%) rotate(45deg) scale(1.25);border-color:#fff}
+.choreo-beats-section{
+ display:grid;gap:7px;margin:10px 0 12px;padding:10px;border-radius:9px;
+ background:var(--desk);border:1px solid var(--hairline)
+}
+.choreo-beats-section .choreo-subhead button{
+ border:1px solid var(--accent-border);background:var(--accent-soft);color:var(--gold);border-radius:6px;padding:3px 8px
+}
+.choreo-beats-list{display:grid;gap:5px;max-height:170px;overflow:auto}
+.choreo-beat-row{display:flex;align-items:center;gap:6px}
+.choreo-beat-row input{flex:1;min-width:0;padding:4px 7px;font-size:12px}
+.choreo-beat-row button{border:1px solid var(--hairline);background:var(--surface);border-radius:6px;min-width:26px;min-height:26px;padding:2px 6px}
+.choreo-beat-icon{font-size:12px;flex:none}
 @media(max-width:600px){
  .transport #tapEditToggle{font-size:11px;padding:3px 6px}
  .tap-edit-bar{padding:6px 8px}

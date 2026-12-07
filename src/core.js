@@ -247,12 +247,20 @@
       if(fx.kind==='hit'){
         const span=fx.strength==='big'?.85:.65;
         if(time>=fx.start-1e-4&&time<=fx.start+span){
-          out.push({fx,progress:Math.max(0,Math.min(1,(time-fx.start)/span))});
+          out.push({fx,kind:'hit',progress:Math.max(0,Math.min(1,(time-fx.start)/span))});
         }
       }else if(fx.kind==='dance'){
         const end=finite(fx.end)&&fx.end>=fx.start?fx.end:fx.start+4;
         if(time>=fx.start-1e-4&&time<=end+1e-4){
-          out.push({fx,elapsed:Math.max(0,time-fx.start)});
+          out.push({fx,kind:'dance',elapsed:Math.max(0,time-fx.start)});
+        }
+        if(Array.isArray(fx.beats)){
+          const span=.85;
+          for(const bt of fx.beats){
+            if(finite(bt)&&time>=bt-1e-4&&time<=bt+span){
+              out.push({fx,kind:'beat',beatTime:bt,progress:Math.max(0,Math.min(1,(time-bt)/span))});
+            }
+          }
         }
       }
     }
@@ -313,7 +321,7 @@
   }
   function total(song,audioDuration=0){
     const linkEnd=Array.isArray(song.partnerLinks)?Math.max(0,...song.partnerLinks.map(l=>finite(l?.end)?l.end:finite(l?.start)?l.start:0)):0;
-    const fxEnd=Array.isArray(song.stageEffects)?Math.max(0,...song.stageEffects.map(f=>finite(f?.end)?f.end:finite(f?.start)?f.start:0)):0;
+    const fxEnd=Array.isArray(song.stageEffects)?Math.max(0,...song.stageEffects.map(f=>Math.max(finite(f?.end)?f.end:finite(f?.start)?f.start:0,...(Array.isArray(f?.beats)?f.beats.filter(finite):[])))):0;
     const computed=Math.max(0,...events(song).map(cuePlaybackEnd),...(song.lyrics||[]).map(l=>finite(l.end)?l.end:0),linkEnd,fxEnd);
     return Math.max(computed,finite(song.duration)?song.duration:0,finite(audioDuration)?audioDuration:0,1);
   }
@@ -389,7 +397,7 @@
       if(!Array.isArray(song.stageEffects))throw Error(tr('舞台细节动作数据必须是数组。'));
       const seen=new Set();
       for(const f of song.stageEffects){
-        if(!f||typeof f.id!=='string'||!f.id||seen.has(f.id)||!['hit','dance','turn'].includes(f.kind)||!finite(f.start)||f.start<0||(f.end!=null&&(!finite(f.end)||f.end<f.start))||(f.entityIds!==undefined&&(!Array.isArray(f.entityIds)||!f.entityIds.every(x=>typeof x==='string')))||(f.facing!=null&&!finite(f.facing))||(f.turns!=null&&(!finite(f.turns)||Math.abs(f.turns)>20))||(f.strength!==undefined&&!['normal','big'].includes(f.strength)))
+        if(!f||typeof f.id!=='string'||!f.id||seen.has(f.id)||!['hit','dance','turn'].includes(f.kind)||!finite(f.start)||f.start<0||(f.end!=null&&(!finite(f.end)||f.end<f.start))||(f.entityIds!==undefined&&(!Array.isArray(f.entityIds)||!f.entityIds.every(x=>typeof x==='string')))||(f.facing!=null&&!finite(f.facing))||(f.turns!=null&&(!finite(f.turns)||Math.abs(f.turns)>20))||(f.strength!==undefined&&!['normal','big'].includes(f.strength))||(f.beats!==undefined&&(!Array.isArray(f.beats)||!f.beats.every(b=>finite(b)&&b>=0))))
           throw Error(tr('舞台细节动作格式无效。'));
         seen.add(f.id);
       }

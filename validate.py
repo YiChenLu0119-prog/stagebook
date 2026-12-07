@@ -104,6 +104,7 @@ def validate_choreo(song, add, loc):
                         or not numeric(f.get('start')) or f['start'] < 0
                         or (f.get('end') is not None and (not numeric(f['end']) or f['end'] < f['start']))
                         or ('entityIds' in f and (not isinstance(f['entityIds'], list) or not all(isinstance(x, str) for x in f['entityIds'])))
+                        or ('beats' in f and (not isinstance(f['beats'], list) or not all(numeric(b) and b >= 0 for b in f['beats'])))
                         or (f.get('facing') is not None and not numeric(f['facing']))
                         or (f.get('turns') is not None and (not numeric(f['turns']) or abs(f['turns']) > 20))
                         or ('strength' in f and f['strength'] not in ('normal', 'big'))):

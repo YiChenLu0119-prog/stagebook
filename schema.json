@@ -669,6 +669,13 @@
             "type": "string"
           }
         },
+        "beats": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
         "facing": {
           "type": [
             "number",

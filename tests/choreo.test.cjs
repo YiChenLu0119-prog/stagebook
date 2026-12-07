@@ -126,7 +126,7 @@ const song = (h) => h.api.state().lib.shows[0].songs[0];
   assert(Math.abs(aAfter.x - 10) < 0.2, 'Half-turn midpoint spin swaps A to +10 and holds');
   assert(Math.abs(bAfter.x - (-10)) < 0.2, 'Half-turn midpoint spin swaps B to -10 and holds');
 
-  // 6. Live Music Tap-to-Edit (🎹 听歌快编): B (big beat ripple), D (dance), T (turn), M (step) WITHOUT pausing music!
+  // 6. Live Music Tap-to-Edit (🎹 听歌快编): Unified Dance (小涟漪) + Embedded Big Beat Ripples (大涟漪)!
   h = createApp();
   // When tapEditMode is OFF, pressing B does nothing
   h.api.handleEditingKey({ key: 'b', code: 'KeyB', target: h.document.body, preventDefault() {} });
@@ -137,20 +137,35 @@ const song = (h) => h.api.state().lib.shows[0].songs[0];
   h.api.preparePlayback();
   await h.api.play();
   assert.equal(h.api.state().playing, true);
-  h.api.advance(2.5);
-  h.api.handleEditingKey({ key: 'b', code: 'KeyB', target: h.document.body, preventDefault() {} });
-  assert.equal(h.api.state().playing, true, 'Tapping B during playback keeps music playing!');
-  assert.equal(song(h).stageEffects.length, 1);
-  assert.equal(song(h).stageEffects[0].kind, 'hit');
-  assert.equal(song(h).stageEffects[0].strength, 'big');
-  assert(h.$('#stage').innerHTML.includes('#d89216'), 'Big golden beat-hit ripple renders on stage');
 
-  // Tap D to start dance, advance 2s, tap D again to finish dance span
+  // Press D to start dancing (small ripples) -> advance -> press B twice (big ripples INSIDE same dance!) -> press D to stop!
+  h.api.advance(1.0);
   h.api.handleEditingKey({ key: 'd', code: 'KeyD', target: h.document.body, preventDefault() {} });
-  h.api.advance(2.0);
+  h.api.advance(1.5); // t = 2.5
+  h.api.handleEditingKey({ key: 'b', code: 'KeyB', target: h.document.body, preventDefault() {} });
+  assert.equal(h.api.state().playing, true, 'Tapping B during dance keeps music playing!');
+  assert(h.$('#stage').innerHTML.includes('stroke-dasharray="1.8 1.2"'), 'Small dance ripples render during dancing state');
+  assert(h.$('#stage').innerHTML.includes('#d89216'), 'Big golden beat-hit ripple bursts on top of dance state');
+  h.api.advance(1.5); // t = 4.0
+  h.api.handleEditingKey({ key: 'b', code: 'KeyB', target: h.document.body, preventDefault() {} });
+  h.api.advance(1.0); // t = 5.0
   h.api.handleEditingKey({ key: 'd', code: 'KeyD', target: h.document.body, preventDefault() {} });
-  const danceFx = song(h).stageEffects.find((f) => f.kind === 'dance');
-  assert(danceFx && danceFx.end - danceFx.start >= 1.8, 'Live dance tap records exact start->end span');
+
+  assert.equal(song(h).stageEffects.length, 1, 'Dance state and its big beat hits live in ONE unified dance block!');
+  const danceFx = song(h).stageEffects[0];
+  assert.equal(danceFx.kind, 'dance');
+  assert.equal(danceFx.beats.length, 2, 'Both B taps stored directly inside dance.beats');
+  assert(Math.abs(danceFx.beats[0] - 2.5) < 0.2 && Math.abs(danceFx.beats[1] - 4.0) < 0.2);
+  assert(h.$('#bottomContent').innerHTML.includes('data-choreo-beat="' + danceFx.id + ':0"'), 'Timeline renders golden beat diamond inside dance bar');
+
+  // Consecutive B taps without pressing D first also auto-group into ONE unified dance+beats block!
+  h.api.advance(5.0); // t = 10.0
+  h.api.handleEditingKey({ key: 'b', code: 'KeyB', target: h.document.body, preventDefault() {} });
+  h.api.advance(1.2); // t = 11.2
+  h.api.handleEditingKey({ key: 'b', code: 'KeyB', target: h.document.body, preventDefault() {} });
+  const autoDances = song(h).stageEffects.filter((f) => f.kind === 'dance');
+  assert.equal(autoDances.length, 2, 'Consecutive standalone B taps fuse cleanly into one dance+beat block');
+  assert.equal(autoDances[1].beats.length, 2);
 
   // Tap T for turn, M for live cue without pausing
   const cuesBefore = song(h).cues.length;
@@ -159,14 +174,18 @@ const song = (h) => h.api.state().lib.shows[0].songs[0];
   assert.equal(h.api.state().playing, true, 'Tapping T and M keeps playback running');
   assert.equal(song(h).cues.length, cuesBefore + 1, 'Tapping M drops a new cue at live playhead');
 
-  // Timeline polish + Inspector delete with 1-step Undo
-  const hitId = song(h).stageEffects[0].id;
-  run(h, `inspect={type:'choreo-fx',id:${JSON.stringify(hitId)}};renderInspector();`);
-  assert(h.$('#inspector').innerHTML.includes('data-choreo-field="strength"'), 'Choreo inspector lets director refine ripple strength');
-  await h.api.action('choreo-delete-item');
-  assert(!song(h).stageEffects.some((f) => f.id === hitId), 'Delete removes detail effect');
+  // Timeline polish + Unified Dance Inspector beat add/delete & 1-step Undo
+  const danceId = danceFx.id;
+  run(h, `inspect={type:'choreo-fx',id:${JSON.stringify(danceId)}};renderInspector();`);
+  assert(h.$('#inspector').innerHTML.includes('data-choreo-beat-input="0"'), 'Unified dance inspector shows inline beat timestamps');
+  await h.api.action('choreo-beat-del:0');
+  assert.equal(song(h).stageEffects.find((f) => f.id === danceId).beats.length, 1, 'Deleting single beat removes only that beat');
   h.api.undo();
-  assert(song(h).stageEffects.some((f) => f.id === hitId), '1-step Undo restores deleted detail effect');
+  assert.equal(song(h).stageEffects.find((f) => f.id === danceId).beats.length, 2, '1-step Undo restores deleted beat');
+  await h.api.action('choreo-delete-item');
+  assert(!song(h).stageEffects.some((f) => f.id === danceId), 'Delete removes unified dance+beats block');
+  h.api.undo();
+  assert(song(h).stageEffects.some((f) => f.id === danceId), '1-step Undo restores unified dance+beats block');
 
   // 7. Structure validation accepts valid choreo & rejects bad data
   assert.equal(h.C.checkStructure(h.api.state().lib), h.api.state().lib);
