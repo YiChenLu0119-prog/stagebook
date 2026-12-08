@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { Readable } = require('node:stream');
 const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell } = require('electron');
 const { createDesktopFSService } = require('./fs-service.cjs');
 const { createLanRoomService } = require('./lan-room.cjs');
@@ -94,8 +95,7 @@ function openExternalPath(filePath) {
   if (stat.isDirectory()) {
     sendCommand({ type: 'open-recent', path: filePath });
   } else if (filePath.toLowerCase().endsWith('.zip')) {
-    const buf = fs.readFileSync(filePath);
-    sendCommand({ type: 'open-zip-payload', name: path.basename(filePath), base64: buf.toString('base64') });
+    sendCommand({ type: 'open-zip-path', path: filePath });
   }
 }
 
@@ -248,14 +248,48 @@ function registerIPC() {
     return { name: path.basename(filePath), base64: buf.toString('base64') };
   });
 
+  ipcMain.handle('stagebook:openZipAsDirectory', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openFile'],
+      filters: [{ name: 'Stagebook Production ZIP', extensions: ['zip'] }]
+    });
+    if (result.canceled || !result.filePaths.length) return null;
+    return fsService.extractZipFileToTempDir(result.filePaths[0]);
+  });
+  ipcMain.handle('stagebook:extractZipByPath', (_event, zipPath) => fsService.extractZipFileToTempDir(zipPath));
+  ipcMain.handle('stagebook:releaseTempDirectory', (_event, dirId) => fsService.releaseTempDirectory(dirId));
+
   ipcMain.handle('stagebook:listDirectory', (_event, dirId, relPath) => fsService.listDirectory(dirId, relPath));
   ipcMain.handle('stagebook:statPath', (_event, dirId, relPath) => fsService.statPath(dirId, relPath));
+  ipcMain.handle('stagebook:statFileSize', (_event, dirId, relPath) => {
+    const full = fsService.resolveSafePath(dirId, relPath);
+    if (!fs.existsSync(full)) return null;
+    const st = fs.lstatSync(full);
+    return (st.isFile() && !st.isSymbolicLink()) ? st.size : null;
+  });
   ipcMain.handle('stagebook:readFile', (_event, dirId, relPath) => fsService.readFile(dirId, relPath));
   ipcMain.handle('stagebook:writeFile', (_event, dirId, relPath, base64) => fsService.writeFile(dirId, relPath, base64));
+  ipcMain.handle('stagebook:readTextBatch', (_event, dirId, relPaths) => fsService.readTextBatch(dirId, relPaths));
+  ipcMain.handle('stagebook:writeTextBatch', (_event, dirId, entries) => fsService.writeTextBatch(dirId, entries));
+  ipcMain.handle('stagebook:beginFileWrite', (_event, dirId, relPath, options) => fsService.beginFileWrite(dirId, relPath, options || {}));
+  ipcMain.handle('stagebook:appendFileChunk', (_event, uploadId, base64Chunk) => fsService.appendFileChunk(uploadId, base64Chunk));
+  ipcMain.handle('stagebook:commitFileWrite', (_event, uploadId) => fsService.commitFileWrite(uploadId));
+  ipcMain.handle('stagebook:abortFileWrite', (_event, uploadId) => fsService.abortFileWrite(uploadId));
+  ipcMain.handle('stagebook:copyAssetBetweenDirs', (_event, srcDirId, srcRel, dstDirId, dstRel, options) =>
+    fsService.copyAssetBetweenDirs(srcDirId, srcRel, dstDirId, dstRel, options || {})
+  );
+  ipcMain.handle('stagebook:exportNativeZip', async (_event, spec) => {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      defaultPath: String(spec?.suggestedName || 'Stagebook.zip')
+    });
+    if (result.canceled || !result.filePath) return { saved: false, cancelled: true };
+    return fsService.writeNativeZipToPath(result.filePath, spec || {});
+  });
   ipcMain.handle('stagebook:mkdir', (_event, dirId, relPath) => fsService.mkdir(dirId, relPath));
   ipcMain.handle('stagebook:deletePath', (_event, dirId, relPath) => fsService.deletePath(dirId, relPath));
   ipcMain.handle('stagebook:getStorageInfo', () => fsService.getStorageInfo());
   ipcMain.handle('stagebook:getStorageStats', () => fsService.getStorageStats());
+  ipcMain.handle('stagebook:deduplicateStorage', () => fsService.deduplicateStorage());
   ipcMain.handle('stagebook:pruneBackups', (_event, keepCount) => fsService.pruneBackups(keepCount));
   ipcMain.handle('stagebook:changeStorageLocation', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
@@ -421,11 +455,80 @@ if (!gotLock) {
       '.json': 'application/json; charset=utf-8',
       '.svg': 'image/svg+xml',
       '.png': 'image/png',
-      '.mp3': 'audio/mpeg'
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.mp3': 'audio/mpeg',
+      '.m4a': 'audio/mp4',
+      '.wav': 'audio/wav',
+      '.ogg': 'audio/ogg',
+      '.aac': 'audio/aac',
+      '.mp4': 'video/mp4',
+      '.webm': 'video/webm',
+      '.mov': 'video/quicktime'
     };
 
     protocol.handle('stagebook', (request) => {
       const parsed = new URL(request.url);
+      if (parsed.hostname === 'asset' || parsed.pathname.startsWith('/__stagebook_asset__/')) {
+        try {
+          const allSegs = parsed.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+          const segs = allSegs[0] === '__stagebook_asset__' ? allSegs.slice(1) : allSegs;
+          if (segs.length < 2) return new Response('Not found', { status: 404 });
+          const dirId = segs[0];
+          const relPath = segs.slice(1).join('/');
+          const full = fsService.resolveSafePath(dirId, relPath);
+          if (!fs.existsSync(full)) return new Response('Not found', { status: 404 });
+          const st = fs.lstatSync(full);
+          if (!st.isFile() || st.isSymbolicLink()) return new Response('Not found', { status: 404 });
+          const total = st.size;
+          const ext = path.extname(full).toLowerCase();
+          const contentType = mimeByExt[ext] || 'application/octet-stream';
+          const rangeHeader = request.headers.get('range');
+          if (rangeHeader && total > 0) {
+            const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+            if (m) {
+              let start = m[1] ? Number(m[1]) : 0;
+              let end = m[2] ? Number(m[2]) : total - 1;
+              if (!m[1] && m[2]) {
+                const suffix = Number(m[2]);
+                start = Math.max(0, total - suffix);
+                end = total - 1;
+              }
+              end = Math.min(end, total - 1);
+              if (start >= 0 && start <= end && start < total) {
+                const stream = fs.createReadStream(full, { start, end });
+                return new Response(Readable.toWeb(stream), {
+                  status: 206,
+                  headers: {
+                    'Content-Type': contentType,
+                    'Accept-Ranges': 'bytes',
+                    'Content-Range': `bytes ${start}-${end}/${total}`,
+                    'Content-Length': String(end - start + 1),
+                    'Cache-Control': 'no-cache'
+                  }
+                });
+              }
+              return new Response('Range Not Satisfiable', {
+                status: 416,
+                headers: { 'Content-Range': `bytes */${total}` }
+              });
+            }
+          }
+          const stream = fs.createReadStream(full);
+          return new Response(Readable.toWeb(stream), {
+            status: 200,
+            headers: {
+              'Content-Type': contentType,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': String(total),
+              'Cache-Control': 'no-cache'
+            }
+          });
+        } catch {
+          return new Response('Not found', { status: 404 });
+        }
+      }
       let rel = decodeURIComponent(parsed.pathname || '/Stagebook.html');
       if (rel === '/' || !rel) rel = '/Stagebook.html';
       const cleanRel = rel.replace(/^\/+/, '');

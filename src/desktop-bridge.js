@@ -23,6 +23,53 @@
   return encoder.encode(String(chunk??''));
  }
  function joinRel(base,child){return base?base+'/'+child:child;}
+ const STREAM_CHUNK_BYTES=2*1024*1024;
+ function encodeAssetRelPath(relPath){
+  return String(relPath||'').split('/').map(encodeURIComponent).join('/');
+ }
+ function directAssetURL(key){
+  if(typeof pendingAssets!=='undefined'&&pendingAssets.has(key))return null;
+  const handle=typeof resources!=='undefined'?resources.get(key):null;
+  if(!handle?.desktopDirId||!handle?.desktopRelPath)return null;
+  const host=desktopHost();
+  if(!host)return null;
+  if(typeof host.getAssetUrl==='function')return host.getAssetUrl(handle.desktopDirId,handle.desktopRelPath);
+  if(host.assetUrlBase)return host.assetUrlBase+encodeURIComponent(handle.desktopDirId)+'/'+encodeAssetRelPath(handle.desktopRelPath);
+  return null;
+ }
+ async function writeBlobChunked(dirId,relPath,blobOrBytes,options={}){
+  const host=desktopHost();
+  if(!host)throw Error('Desktop host unavailable');
+  const isBlob=blobOrBytes&&typeof blobOrBytes.slice==='function'&&typeof blobOrBytes.arrayBuffer==='function';
+  const size=isBlob?blobOrBytes.size:(blobOrBytes?.byteLength||0);
+  const canStream=typeof host.beginFileWrite==='function'&&typeof host.appendFileChunk==='function'&&typeof host.commitFileWrite==='function';
+  if(canStream&&(options.deduplicate||size>512*1024)){
+   const started=await host.beginFileWrite(dirId,relPath,{deduplicate:Boolean(options.deduplicate)});
+   const uploadId=started?.uploadId;
+   if(!uploadId)throw Error('Failed to start chunked file write');
+   try{
+    if(isBlob){
+     for(let offset=0;offset<size;offset+=STREAM_CHUNK_BYTES){
+      const slice=blobOrBytes.slice(offset,Math.min(size,offset+STREAM_CHUNK_BYTES));
+      const bytes=new Uint8Array(await slice.arrayBuffer());
+      await host.appendFileChunk(uploadId,bytesToBase64(bytes));
+     }
+    }else{
+     const raw=blobOrBytes instanceof Uint8Array?blobOrBytes:await chunkToBytes(blobOrBytes);
+     for(let offset=0;offset<raw.byteLength;offset+=STREAM_CHUNK_BYTES){
+      await host.appendFileChunk(uploadId,bytesToBase64(raw.subarray(offset,Math.min(raw.byteLength,offset+STREAM_CHUNK_BYTES))));
+     }
+    }
+    return await host.commitFileWrite(uploadId);
+   }catch(err){
+    try{await host.abortFileWrite?.(uploadId);}catch{}
+    throw err;
+   }
+  }
+  const bytes=isBlob?new Uint8Array(await blobOrBytes.arrayBuffer()):await chunkToBytes(blobOrBytes);
+  await host.writeFile(dirId,relPath,bytesToBase64(bytes));
+  return {ok:true,size:bytes.byteLength,deduplicated:false};
+ }
 
  class DesktopFileHandle{
   constructor(host,dirId,relPath,name){
@@ -37,17 +84,23 @@
    const blob=new Blob([bytes],{type});blob.name=this.name;return blob;
   }
   async createWritable(){
-   const chunks=[];let aborted=false;
+   const rawParts=[];let aborted=false;
    const host=this._host,dirId=this.desktopDirId,relPath=this.desktopRelPath;
    return {
-    async write(data){if(aborted)throw Error('Stream aborted');chunks.push(await chunkToBytes(data));},
+    async write(data){if(aborted)throw Error('Stream aborted');rawParts.push(data);},
     async close(){
      if(aborted)return;
+     if(rawParts.length===1&&rawParts[0]&&typeof rawParts[0].slice==='function'&&typeof rawParts[0].arrayBuffer==='function'){
+      await writeBlobChunked(dirId,relPath,rawParts[0],{deduplicate:false});
+      return;
+     }
+     const chunks=[];
+     for(const part of rawParts)chunks.push(await chunkToBytes(part));
      const total=chunks.reduce((n,c)=>n+c.byteLength,0),merged=new Uint8Array(total);
      let offset=0;for(const c of chunks){merged.set(c,offset);offset+=c.byteLength;}
-     await host.writeFile(dirId,relPath,bytesToBase64(merged));
+     await writeBlobChunked(dirId,relPath,merged,{deduplicate:false});
     },
-    async abort(){aborted=true;chunks.length=0;}
+    async abort(){aborted=true;rawParts.length=0;}
    };
   }
  }
@@ -122,6 +175,35 @@
   const file=typeof File==='function'?new File([bytes],payload.name||'production.zip',{type:'application/zip'}):new Blob([bytes],{type:'application/zip'});
   await importMap(await readZip(file));
  }
+ async function openExtractedDesktopZip(extracted){
+  const host=desktopHost();
+  if(!extracted?.dirId||!host)return;
+  if(typeof StagebookStorage!=='undefined'&&StagebookStorage.mergeExtractedDesktopZip){
+   if(StagebookStorage.isConnectedToManagedStorage?.()){
+    await StagebookStorage.mergeExtractedDesktopZip(extracted);
+    return;
+   }
+  }
+  const dirHandle=new DesktopDirectoryHandle(host,extracted.dirId,'',extracted.name||'ZIP',extracted.path||'');
+  try{
+   if(dirty&&!await confirmAction(tr('导入将替换当前工作区。继续？'))){
+    await host.releaseTempDirectory?.(extracted.dirId);
+    return;
+   }
+   let dataDir=dirHandle;
+   if(await diskText(dirHandle,'manifest.json')===null){
+    try{dataDir=await dirHandle.getDirectoryHandle('演出资料');}catch{}
+   }
+   const map=await walkDirectory(dataDir);
+   await importMap(map);
+   if(typeof StagebookStorage!=='undefined'&&StagebookStorage.isDesktopManaged?.()&&StagebookStorage.isConnectedToManagedStorage?.()){
+    await host.releaseTempDirectory?.(extracted.dirId);
+   }
+  }catch(err){
+   try{await host.releaseTempDirectory?.(extracted.dirId);}catch{}
+   throw err;
+  }
+ }
  async function handleDesktopCommand(cmd){
   const host=desktopHost();if(!cmd?.type)return;
   try{
@@ -140,9 +222,22 @@
     closeModal();break;
    }
    case 'open-zip':{
+    if(host?.openZipAsDirectory){
+     toast(tr('正在读取 ZIP 演出包…'));
+     const extracted=await host.openZipAsDirectory();
+     if(extracted)await openExtractedDesktopZip(extracted);
+     break;
+    }
     if(!host?.openZipFile)return;
     const picked=await host.openZipFile();
     if(picked)await openDesktopZipPayload(picked);
+    break;
+   }
+   case 'open-zip-path':{
+    if(!host?.extractZipByPath||!cmd.path)return;
+    toast(tr('正在读取 ZIP 演出包…'));
+    const extracted=await host.extractZipByPath(cmd.path);
+    if(extracted)await openExtractedDesktopZip(extracted);
     break;
    }
    case 'open-zip-payload':
@@ -218,6 +313,7 @@
  globalThis.StagebookDesktopBridge={
   DesktopDirectoryHandle,DesktopFileHandle,
   bytesToBase64,base64ToBytes,
+  directAssetURL,writeBlobChunked,
   syncDesktopState,recordDesktopRecent,desktopDownload,
   handleDesktopCommand,installDesktopBridge,
   isDirty:()=>Boolean(dirty),

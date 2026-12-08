@@ -16,9 +16,14 @@ function embedLibrary(data){
  const head=(typeof StageI18n==='undefined'?appHTML.slice(0,headEnd):StageI18n.exportHTML(appHTML.slice(0,headEnd))).replace(/<script id="embedded-library"[^>]*>[\s\S]*?<\/script>/,'').replace(/<script id="embedded-audio"[^>]*>[\s\S]*?<\/script>/,'').replace(/<script id="embedded-media"[^>]*>[\s\S]*?<\/script>/,'').replace(/<script id="embedded-asset-index"[^>]*>[\s\S]*?<\/script>/,'');
  return head+`<script id="embedded-library" type="application/json">${safe}</script>`+appHTML.slice(headEnd);
 }
-function textFiles(shows){
- const focused=shows.find(s=>s.id===showId)||shows[0],workspace={showId:focused.id,songId:focused.songs.find(q=>q.id===songId)?.id||focused.songs[0].id},files=new Map();files.set('manifest.json',json({format:'stagebook-library',version:1,workspace,shows:shows.map(s=>({id:s.id,path:`shows/${s.id}/show.json`}))}));
+function canonicalJsonFiles(shows){
+ const focused=shows.find(s=>s.id===showId)||shows[0],workspace={showId:focused.id,songId:focused.songs.find(q=>q.id===songId)?.id||focused.songs[0].id},files=new Map();
+ files.set('manifest.json',json({format:'stagebook-library',version:1,workspace,shows:shows.map(s=>({id:s.id,path:`shows/${s.id}/show.json`}))}));
  for(const s of shows){const copy=C.clone(s);copy.songs=s.songs.map(q=>({id:q.id,title:q.title,path:`songs/${q.id}/song.json`}));files.set(`shows/${s.id}/show.json`,json(copy));for(const q of s.songs)files.set(`shows/${s.id}/songs/${q.id}/song.json`,json(q));}
+ return {files,workspace};
+}
+function textFiles(shows){
+ const {files,workspace}=canonicalJsonFiles(shows);
  files.set('index.html',embedLibrary({version:1,shows,workspace}));files.set('走台本.html',files.get('index.html'));files.set('AI-GUIDE.md',PAYLOAD.guide);files.set('AGENTS.md',PAYLOAD.entry||'Read AI-GUIDE.md before editing.');files.set('schema.json',json(PAYLOAD.schema));files.set('validate.py',PAYLOAD.validator);files.set('使用说明.txt',PAYLOAD.readme);
  const source=$('#embedded-source');if(source?.textContent){const encoded=JSON.parse(source.textContent),name=encoded.name||'Stagebook-rehearsal-preview-source.zip';if(!/^[A-Za-z0-9][A-Za-z0-9._-]*-source\.zip$/.test(name))throw Error(tr('不安全的保存路径。'));files.set(name,new Blob([Uint8Array.from(atob(encoded.base64),c=>c.charCodeAt(0))],{type:'application/zip'}));}return files;
 }
@@ -78,9 +83,59 @@ async function walkDirectory(dir,prefix='',map=new Map()){
  for await(const [name,entry]of dir.entries()){if(name.startsWith('.')||name==='backups')continue;const path=prefix+name;if(entry.kind==='directory')await walkDirectory(entry,path+'/',map);else map.set(path,entry);}return map;
 }
 async function parsePackage(map){
- map=packageRootMap(map);const strings=new Map();async function read(path){if(!C.safePath(path))throw Error(tr('不安全的文件路径：')+path);const v=map.get(path);if(!v)throw Error(tr('找不到文件：')+path);const f=v.getFile?await v.getFile():v;const text=typeof f==='string'?f:await f.text();strings.set(path,text);try{return JSON.parse(text);}catch{throw Error(path+tr('：JSON 无法解析。'));}}
+ map=packageRootMap(map);const strings=new Map(),batchCache=new Map();
+ const desktopHost=globalThis.StagebookDesktop||null;
+ async function preloadDesktopBatch(paths){
+  if(!desktopHost?.readTextBatch||!paths.length)return;
+  const byDir=new Map();
+  for(const p of paths){
+   const handle=map.get(p);
+   if(handle?.desktopDirId&&handle?.desktopRelPath){
+    let bucket=byDir.get(handle.desktopDirId);
+    if(!bucket){bucket=[];byDir.set(handle.desktopDirId,bucket);}
+    bucket.push({path:p,relPath:handle.desktopRelPath});
+   }
+  }
+  for(const [dirId,items]of byDir){
+   try{
+    const res=await desktopHost.readTextBatch(dirId,items.map(i=>i.relPath));
+    const got=res?.files||{};
+    for(const item of items){
+     if(typeof got[item.relPath]==='string')batchCache.set(item.path,got[item.relPath]);
+    }
+   }catch{}
+  }
+ }
+ async function read(path){
+  if(!C.safePath(path))throw Error(tr('不安全的文件路径：')+path);
+  let text=batchCache.get(path);
+  if(text===undefined){
+   const v=map.get(path);if(!v)throw Error(tr('找不到文件：')+path);
+   const f=v.getFile?await v.getFile():v;
+   text=typeof f==='string'?f:await f.text();
+  }
+  strings.set(path,text);
+  try{return JSON.parse(text);}catch{throw Error(path+tr('：JSON 无法解析。'));}
+ }
+ await preloadDesktopBatch(['manifest.json']);
  const manifest=await read('manifest.json');if(manifest.version!==1||manifest.format!=='stagebook-library'||!Array.isArray(manifest.shows))throw Error(tr('不支持的演出文件版本。'));
- const next={version:1,shows:[]};for(const entry of manifest.shows){const s=await read(entry.path);const base=entry.path.slice(0,entry.path.lastIndexOf('/')+1),songs=[];for(const q of s.songs){if(!C.safePath(q.path))throw Error(tr('曲目路径无效。'));songs.push(await read(base+q.path));}s.songs=songs;if(s.id!==entry.id)throw Error(tr('演出 ID 与 manifest 不一致。'));next.shows.push(s);}
+ await preloadDesktopBatch(manifest.shows.map(e=>e?.path).filter(p=>C.safePath(p)));
+ const rawShows=[];
+ const songBatchPaths=[];
+ for(const entry of manifest.shows){
+  const s=await read(entry.path);
+  if(s.id!==entry.id)throw Error(tr('演出 ID 与 manifest 不一致。'));
+  const base=entry.path.slice(0,entry.path.lastIndexOf('/')+1);
+  for(const q of s.songs||[]){if(!C.safePath(q.path))throw Error(tr('曲目路径无效。'));songBatchPaths.push(base+q.path);}
+  rawShows.push({s,base});
+ }
+ await preloadDesktopBatch(songBatchPaths);
+ const next={version:1,shows:[]};
+ for(const {s,base}of rawShows){
+  const songs=[];
+  for(const q of s.songs)songs.push(await read(base+q.path));
+  s.songs=songs;next.shows.push(s);
+ }
  if(!next.shows.length||next.shows.some(s=>!s.songs.length))throw Error(tr('每个演出库需要演出，每场演出至少保留一首曲目。'));if(manifest.workspace&&next.shows.some(s=>s.id===manifest.workspace.showId&&s.songs.some(q=>q.id===manifest.workspace.songId)))next.workspace={showId:manifest.workspace.showId,songId:manifest.workspace.songId};C.checkStructure(next);return{library:next,snapshots:strings,resources:map};
 }
 async function openDirectory(dir){
@@ -89,7 +144,16 @@ async function openDirectory(dir){
 }
 async function importMap(map){if(dirty&&!await confirmAction(tr('导入将替换当前工作区。继续？')))return;const parsed=await parsePackage(map);saveSongVisit();pause();resetTransportLoop();snapshot();lib=parsed.library;restorePackageFocus(lib);resources=parsed.resources;rootDir=null;appRootDir=null;const mediaKeys=new Set(libraryMediaReferences(lib.shows).map(r=>r.key));pendingAssets=new Map([...resources].filter(([key,file])=>mediaKeys.has(key)&&typeof file?.arrayBuffer==='function'));diskSnapshots=new Map();repairSelection();beginSongVisit();changed();renderAll();closeModal();await loadAudio();if(lib!==parsed.library)return;renderAll();toast(tr('演出已导入；可以选择文件夹保存，或导出新演出包。'));}
 $('#folderInput').onchange=async e=>{try{const map=new Map();for(const f of e.target.files){const path=f.webkitRelativePath.split('/').slice(1).join('/');if(C.safePath(path))map.set(path,f);}await importMap(map);}catch(error){toast(error.message);}e.target.value='';};
-async function diskText(dir,path){try{const parts=path.split('/');let d=dir;for(const n of parts.slice(0,-1))d=await d.getDirectoryHandle(n);return await(await(await d.getFileHandle(parts.at(-1))).getFile()).text();}catch(e){if(e.name==='NotFoundError')return null;throw e;}}
+async function diskText(dir,path){
+ if(dir?.desktopDirId&&globalThis.StagebookDesktop?.readTextBatch){
+  const rel=dir.desktopRelPath?dir.desktopRelPath+'/'+path:path;
+  try{
+   const res=await globalThis.StagebookDesktop.readTextBatch(dir.desktopDirId,[rel]);
+   return Object.prototype.hasOwnProperty.call(res?.files||{},rel)?res.files[rel]:null;
+  }catch{return null;}
+ }
+ try{const parts=path.split('/');let d=dir;for(const n of parts.slice(0,-1))d=await d.getDirectoryHandle(n);return await(await(await d.getFileHandle(parts.at(-1))).getFile()).text();}catch(e){if(e.name==='NotFoundError')return null;throw e;}
+}
 async function writeDisk(dir,path,value){if(!C.safePath(path))throw Error(tr('不安全的保存路径。'));const parts=path.split('/');let d=dir;for(const n of parts.slice(0,-1))d=await d.getDirectoryHandle(n,{create:true});const handle=await d.getFileHandle(parts.at(-1),{create:true});const writer=await handle.createWritable();try{await writer.write(value);await writer.close();}catch(e){try{await writer.abort();}catch{}throw e;}}
 // Choose a file destination only when no writable folder is connected.
 async function saveWork(){
@@ -105,18 +169,115 @@ async function saveFolder(options={}){
  if(folderSaving)return;
  if(!window.showDirectoryPicker){exportDialog();toast(tr('此浏览器采用导出演出包保存。'));return;}
  folderSaving=true;const revision=editVersion,savedLibrary=C.clone(lib),savedAssets=new Map(pendingAssets);let dir=rootDir,parent=appRootDir;try{if(!dir){const picked=await showDirectoryPicker({mode:'readwrite'});if(await diskText(picked,'manifest.json')!==null){dir=picked;parent=null;}else{parent=picked;dir=await picked.getDirectoryHandle('演出资料',{create:true});}}else if(await dir.queryPermission({mode:'readwrite'})!=='granted'&&await dir.requestPermission({mode:'readwrite'})!=='granted')return;
-  const same=dir===rootDir;const oldManifest=await diskText(dir,'manifest.json');
+  const same=dir===rootDir;
+  const desktopHost=globalThis.StagebookDesktop||null;
+  const dirId=dir?.desktopDirId||null;
+  const dirRelPrefix=dir?.desktopRelPath?dir.desktopRelPath+'/':'';
+  const isManagedAppDir=Boolean(typeof StagebookStorage!=='undefined'&&StagebookStorage.isDesktopManaged?.()&&StagebookStorage.isConnectedToManagedStorage?.()&&same&&!parent&&!options.portable&&dirId);
+  const oldManifest=same&&diskSnapshots.has('manifest.json')?diskSnapshots.get('manifest.json'):await diskText(dir,'manifest.json');
   if(!same&&oldManifest&&!await confirmAction(tr('这个文件夹已有演出库。保存当前工作区将更新它的 manifest；旧数据会先备份。继续？')))return;
-  if(same){for(const [path,before]of diskSnapshots){const latest=await diskText(dir,path);if(latest!==before){toast(tr('文件已被外部修改。请先“重新加载”，或导出当前版本为另一份演出包。'));return;}}}
-  const canonical=textFiles(savedLibrary.shows),files=parent?dataPackageFiles(canonical):canonical,missing=[],audioFiles=new Map();
-  const mediaRefs=libraryMediaReferences(savedLibrary.shows);
+  if(same&&diskSnapshots.size){
+   if(dirId&&desktopHost?.readTextBatch){
+    const snapPaths=[...diskSnapshots.keys()];
+    const batch=await desktopHost.readTextBatch(dirId,snapPaths.map(p=>dirRelPrefix+p));
+    const latestFiles=batch?.files||{};
+    for(const [path,before]of diskSnapshots){
+     const rel=dirRelPrefix+path;
+     const latest=Object.prototype.hasOwnProperty.call(latestFiles,rel)?latestFiles[rel]:null;
+     if(latest!==before){toast(tr('文件已被外部修改。请先“重新加载”，或导出当前版本为另一份演出包。'));return;}
+    }
+   }else{
+    for(const [path,before]of diskSnapshots){const latest=await diskText(dir,path);if(latest!==before){toast(tr('文件已被外部修改。请先“重新加载”，或导出当前版本为另一份演出包。'));return;}}
+   }
+  }
+  const mediaRefs=libraryMediaReferences(savedLibrary.shows),missing=[];
+  if(isManagedAppDir){
+   // High-speed incremental Managed App Storage path:
+   // - Zero base64 .stagebook.js sidecar bloat, zero duplicate HTML writes
+   // - Zero re-reads of unchanged audio/video files
+   // - Dirty-only atomic JSON batch writes + CAS hardlink deduplication for media
+   const {files:jsonFiles}=canonicalJsonFiles(savedLibrary.shows);
+   const assetsToWrite=[];
+   for(const ref of mediaRefs){
+    const key=ref.key;
+    if(pendingAssets.has(key)){
+     assetsToWrite.push({key,source:pendingAssets.get(key),label:ref.label});
+    }else if(resources.has(key)){
+     continue;
+    }else{
+     const f=await resourceFile(key);
+     if(f)assetsToWrite.push({key,source:f,label:ref.label});
+     else missing.push(ref.label);
+    }
+   }
+   if(missing.length&&!options.silent&&!await confirmAction(tr('这些媒体文件未连接：')+missing.join('、')+tr('。仍保存走台和歌词，保留文件引用？')))return;
+   const changedJson=[...jsonFiles].filter(([p,txt])=>diskSnapshots.get(p)!==txt);
+   if(oldManifest&&!options.skipBackup&&changedJson.length){
+    const stamp=new Date().toISOString().replace(/[:.]/g,'-');
+    const backupEntries=[];
+    for(const [p]of changedJson){
+     const prevText=diskSnapshots.get(p);
+     if(typeof prevText==='string')backupEntries.push({relPath:dirRelPrefix+`backups/${stamp}/${p}`,text:prevText});
+    }
+    if(backupEntries.length&&!backupEntries.some(e=>e.relPath.endsWith('/manifest.json'))&&typeof diskSnapshots.get('manifest.json')==='string'){
+     backupEntries.push({relPath:dirRelPrefix+`backups/${stamp}/manifest.json`,text:diskSnapshots.get('manifest.json')});
+    }
+    if(backupEntries.length){
+     if(desktopHost?.writeTextBatch)await desktopHost.writeTextBatch(dirId,backupEntries);
+     else for(const b of backupEntries)await writeDisk(dir,b.relPath.slice(dirRelPrefix.length),b.text);
+    }
+   }
+   const nextResources=new Map(resources);
+   for(const item of assetsToWrite){
+    const relTarget=dirRelPrefix+item.key;
+    if(item.source?.desktopDirId&&item.source?.desktopRelPath&&desktopHost?.copyAssetBetweenDirs){
+     await desktopHost.copyAssetBetweenDirs(item.source.desktopDirId,item.source.desktopRelPath,dirId,relTarget,{deduplicate:true});
+    }else{
+     const blob=item.source?.getFile?await item.source.getFile():item.source;
+     if(!blob){missing.push(item.label);continue;}
+     if(typeof StagebookDesktopBridge!=='undefined'&&StagebookDesktopBridge.writeBlobChunked){
+      await StagebookDesktopBridge.writeBlobChunked(dirId,relTarget,blob,{deduplicate:true});
+     }else{
+      await writeDisk(dir,item.key,blob);
+     }
+    }
+    if(typeof StagebookDesktopBridge!=='undefined'){
+     nextResources.set(item.key,new StagebookDesktopBridge.DesktopFileHandle(desktopHost,dirId,relTarget,item.key.split('/').at(-1)||'asset'));
+    }
+   }
+   const nonManifestChanged=changedJson.filter(([p])=>p!=='manifest.json').map(([p,text])=>({relPath:dirRelPrefix+p,text}));
+   const manifestChanged=changedJson.find(([p])=>p==='manifest.json');
+   if(nonManifestChanged.length){
+    if(desktopHost?.writeTextBatch)await desktopHost.writeTextBatch(dirId,nonManifestChanged);
+    else for(const entry of nonManifestChanged)await writeDisk(dir,entry.relPath.slice(dirRelPrefix.length),entry.text);
+   }
+   if(manifestChanged){
+    if(desktopHost?.writeTextBatch)await desktopHost.writeTextBatch(dirId,[{relPath:dirRelPrefix+'manifest.json',text:manifestChanged[1]}]);
+    else await writeDisk(dir,'manifest.json',manifestChanged[1]);
+   }
+   if(typeof StagebookDesktopBridge!=='undefined'){
+    for(const [p]of jsonFiles){
+     if(!nextResources.has(p))nextResources.set(p,new StagebookDesktopBridge.DesktopFileHandle(desktopHost,dirId,dirRelPrefix+p,p.split('/').at(-1)||p));
+    }
+   }
+   rootDir=dir;appRootDir=null;diskSnapshots=jsonFiles;resources=nextResources;
+   for(const [key,file]of savedAssets)if(pendingAssets.get(key)===file)pendingAssets.delete(key);
+   if(!missing.length&&revision===editVersion){clean();if(options.auto)$('#saveState').textContent=tr('已自动保存');}
+   renderAll();
+   if(typeof StagebookDesktopBridge!=='undefined'){StagebookDesktopBridge.recordDesktopRecent();StagebookDesktopBridge.syncDesktopState();}
+   if(typeof StagebookTeam!=='undefined')void StagebookTeam.notifyLocalSaved?.();
+   if(!options.silent||missing.length)toast(missing.length?tr('走台已保存，但缺少媒体文件。补齐后请重新保存。'):revision===editVersion?tr('已保存到 ')+dir.name:tr('文件已保存；保存期间的新修改仍需保存。'));
+   return;
+  }
+  const canonical=textFiles(savedLibrary.shows),files=parent?dataPackageFiles(canonical):canonical,audioFiles=new Map();
   for(const ref of mediaRefs){const key=ref.key,f=await resourceFile(key);if(f){audioFiles.set(key,f);if(!same||pendingAssets.has(key)||!resources.has(key))files.set(key,f);}else if(!same||!resources.has(key))missing.push(ref.label);}
   if(missing.length&&!options.silent&&!await confirmAction(tr('这些媒体文件未连接：')+missing.join('、')+tr('。仍保存走台和歌词，保留文件引用？')))return;
   await embedPackageAudio(canonical,audioFiles,mediaRefs);
   if(parent)for(const [path,value]of canonical)if(path.endsWith('.stagebook.js'))files.set(path,value);
   if(oldManifest&&!options.skipBackup){const stamp=new Date().toISOString().replace(/[:.]/g,'-');const existing=await walkDirectory(dir);for(const [path,h]of existing)if(path.endsWith('.json')&&!path.startsWith('backups/'))await writeDisk(dir,`backups/${stamp}/${path}`,await(await h.getFile()).text());}
   for(const [path,value]of files)if(typeof value!=='string')await writeDisk(dir,path,value);
-  for(const [path,value]of files)if(typeof value==='string'&&path!=='manifest.json')await writeDisk(dir,path,value);if(parent){const entries=neatPackageFiles(canonical),html=entries.get('Stagebook.html')||entries.get('走台本.html'),name=await diskText(parent,'走台本.html')!==null?'走台本.html':entries.has('Stagebook.html')?'Stagebook.html':'走台本.html';await writeDisk(parent,name,html);}await writeDisk(dir,'manifest.json',files.get('manifest.json'));
+  for(const [path,value]of files)if(typeof value==='string'&&path!=='manifest.json'){if(same&&path.endsWith('.json')&&diskSnapshots.get(path)===value)continue;await writeDisk(dir,path,value);}
+  if(parent){const entries=neatPackageFiles(canonical),html=entries.get('Stagebook.html')||entries.get('走台本.html'),name=await diskText(parent,'走台本.html')!==null?'走台本.html':entries.has('Stagebook.html')?'Stagebook.html':'走台本.html';await writeDisk(parent,name,html);}await writeDisk(dir,'manifest.json',files.get('manifest.json'));
   rootDir=dir;appRootDir=parent;diskSnapshots=new Map([...files].filter(([k,v])=>k.endsWith('.json')&&typeof v==='string'&&!k.endsWith('schema.json')));resources=await walkDirectory(dir);for(const [key,file]of savedAssets)if(pendingAssets.get(key)===file)pendingAssets.delete(key);if(!missing.length&&revision===editVersion){clean();if(options.auto)$('#saveState').textContent=tr('已自动保存');}renderAll();if(typeof StagebookDesktopBridge!=='undefined'){StagebookDesktopBridge.recordDesktopRecent();StagebookDesktopBridge.syncDesktopState();}if(typeof StagebookTeam!=='undefined')void StagebookTeam.notifyLocalSaved?.();if(!options.silent||missing.length)toast(missing.length?tr('走台已保存，但缺少媒体文件。补齐后请重新保存。'):revision===editVersion?tr('已保存到 ')+dir.name:tr('文件已保存；保存期间的新修改仍需保存。'));
  }catch(e){if(e.name==='AbortError')toast(tr('未选择文件夹；仍可下载演出包保存。'));else throw e;}finally{folderSaving=false;}
 }
@@ -127,8 +288,9 @@ async function reloadFolder(){
 }
 function exportDialog(){
  const date=new Date(),stamp=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
- modal(tr('发给演员'),ui`<p>下载当前演出，包含走台、歌词和已连接的音乐。解压后直接打开 HTML。</p><details class="advanced-details"><summary>版次与改动摘要（可选）</summary><label class="field"><span>资料版名</span><input id="shareLabel" aria-label="资料版名" maxlength="120" value="${esc(tr('排练稿')+' '+stamp)}"></label><label class="field"><span>本版改动摘要</span><textarea id="shareSummary" aria-label="本版改动摘要" maxlength="6000" placeholder="例如：第二段入场改从右后口；结尾队形已调整。"></textarea></label></details><button id="exportShow" class="gold full">下载「${esc(show().title)}」</button><p class="footer-note">分享包只含当前版本。历史记录留在你的保存文件中；若需回溯，可在“更多”中打开版本记录。</p><button data-action="video-export" class="full">导出排练视频</button>`);
+ modal(tr('发给演员'),ui`<p>下载当前演出，包含走台、歌词和已连接的音乐。解压后直接打开 HTML。</p><details class="advanced-details"><summary>版次与改动摘要（可选）</summary><label class="field"><span>资料版名</span><input id="shareLabel" aria-label="资料版名" maxlength="120" value="${esc(tr('排练稿')+' '+stamp)}"></label><label class="field"><span>本版改动摘要</span><textarea id="shareSummary" aria-label="本版改动摘要" maxlength="6000" placeholder="例如：第二段入场改从右后口；结尾队形已调整。"></textarea></label></details><button id="exportShow" class="gold full">下载「${esc(show().title)}」</button><button id="exportShowArchive" class="full">导出轻量归档包（不膨胀，适合大剧目 / App 互传）</button><p class="footer-note">分享包只含当前版本。历史记录留在你的保存文件中；若需回溯，可在“更多”中打开版本记录。</p><button data-action="video-export" class="full">导出排练视频</button>`);
  $('#exportShow').onclick=()=>exportPackage([show()],{handoff:{label:$('#shareLabel').value,summary:$('#shareSummary').value},includeVersions:false});
+ $('#exportShowArchive').onclick=()=>exportPackage([show()],{handoff:{label:$('#shareLabel').value,summary:$('#shareSummary').value},includeVersions:false,archiveMode:'archive'});
 }
 function productionSnapshots(shows){return shows.flatMap(s=>[s,...(s.versions||[]).map(v=>v.snapshot)]);}
 
@@ -197,15 +359,109 @@ async function readZip(file){
  if(!map.has('manifest.json')){const candidates=[...map.keys()].filter(p=>p.endsWith('/manifest.json'));if(candidates.length===1){const prefix=candidates[0].slice(0,-'manifest.json'.length),clean=new Map();for(const [k,val]of map)if(k.startsWith(prefix))clean.set(k.slice(prefix.length),val);return clean;}}return map;
 }
 let exporting=false;
+async function tryNativeStreamingExport(snapshotShows,mediaRefs,filename,options={}){
+ const host=globalThis.StagebookDesktop||null;
+ if(!host?.exportNativeZip||options.forceBlob)return null;
+ // Ensure every media ref can be streamed from disk without touching JS RAM
+ const resolved=new Map(),missing=[];
+ let totalMediaBytes=0;
+ for(const ref of mediaRefs){
+  if(resolved.has(ref.key))continue;
+  if(pendingAssets.has(ref.key)){
+   const pending=pendingAssets.get(ref.key);
+   if(pending?.desktopDirId&&pending?.desktopRelPath){
+    const sz=host.statFileSize?await host.statFileSize(pending.desktopDirId,pending.desktopRelPath):0;
+    resolved.set(ref.key,{dirId:pending.desktopDirId,relPath:pending.desktopRelPath,size:Number(sz)||0,ref});
+    totalMediaBytes+=Number(sz)||0;
+    continue;
+   }
+   // Has in-memory unsaved blob: fall back to JS makeZip only if small, or let user save first
+   return null;
+  }
+  const handle=resources.get(ref.key);
+  if(handle?.desktopDirId&&handle?.desktopRelPath){
+   const sz=host.statFileSize?await host.statFileSize(handle.desktopDirId,handle.desktopRelPath):0;
+   resolved.set(ref.key,{dirId:handle.desktopDirId,relPath:handle.desktopRelPath,size:Number(sz)||0,ref});
+   totalMediaBytes+=Number(sz)||0;
+  }else{
+   missing.push(ref.label);
+  }
+ }
+ if(missing.length&&!await confirmAction(tr('以下媒体文件缺失：')+missing.join('、')+tr('。仍要下载不含这些文件的走台数据包吗？')))return {cancelled:true};
+ toast(tr('正在高速流式打包，请稍候…'));
+ const files=textFiles(snapshotShows);
+ const diskEntries=[];
+ const archiveOnly=options.archiveMode==='archive';
+ const songVideos=new Map(mediaRefs.filter(r=>r.kind==='rehearsal-video').map(r=>[r.key,r.mimeType]));
+ const index={},inlineAudio={},inlineMedia={};
+ const useLinked=totalMediaBytes>8*1024*1024;
+ const chunkSize=4*1024*1024;
+
+ for(const [key,info]of resolved){
+  diskEntries.push({arcPath:'演出资料/'+key,dirId:info.dirId,relPath:info.relPath});
+  if(archiveOnly)continue;
+  const mime=songVideos.get(key)||assetMimeType(key);
+  if(!mime)continue;
+  if(songVideos.has(key)){
+   const parts=[];
+   for(let start=0;start<info.size;start+=chunkSize){
+    const partPath=key+'.part-'+parts.length+'.stagebook.js';
+    diskEntries.push({arcPath:'演出资料/'+partPath,dirId:info.dirId,relPath:info.relPath,sidecarKey:key,mimeType:mime,chunkStart:start,chunkLength:Math.min(chunkSize,info.size-start)});
+    parts.push(partPath);
+   }
+   index[key]={parts,mimeType:mime};
+  }else if(useLinked){
+   const sidecarPath=key+'.stagebook.js';
+   diskEntries.push({arcPath:'演出资料/'+sidecarPath,dirId:info.dirId,relPath:info.relPath,sidecarKey:key,mimeType:mime});
+   index[key]={file:sidecarPath,mimeType:mime};
+  }else{
+   const f=await resourceFile(key);
+   if(f){
+    const encoded=await mediaBase64(f);
+    if(mime==='audio/mpeg')inlineAudio[key]=encoded;
+    else inlineMedia[key]={type:mime,base64:encoded};
+   }
+  }
+ }
+ if(!archiveOnly&&(Object.keys(index).length||Object.keys(inlineAudio).length||Object.keys(inlineMedia).length)){
+  const html=files.get('index.html'),end=html.indexOf('</head>');
+  const scripts=(Object.keys(index).length?`<script id="embedded-asset-index" type="application/json">${JSON.stringify(index).replace(/</g,'\\u003c')}</script>`:'')+(Object.keys(inlineAudio).length?`<script id="embedded-audio" type="application/json">${JSON.stringify(inlineAudio).replace(/</g,'\\u003c')}</script>`:'')+(Object.keys(inlineMedia).length?`<script id="embedded-media" type="application/json">${JSON.stringify(inlineMedia).replace(/</g,'\\u003c')}</script>`:'');
+  const entry=html.slice(0,end)+scripts+html.slice(end);
+  files.set('index.html',entry);files.set('走台本.html',entry);
+ }
+ const neat=neatPackageFiles(files);
+ const textEntries=[];
+ for(const [arcPath,val]of neat){
+  if(typeof val==='string')textEntries.push({arcPath,text:val});
+ }
+ const res=await host.exportNativeZip({suggestedName:filename,textEntries,diskEntries});
+ if(res?.cancelled)return {cancelled:true};
+ return {saved:true,missing};
+}
 async function exportPackage(shows,options={}){
  if(exporting)return;exporting=true;
  const revision=editVersion,complete=!options.handoff&&!options.archivedEdition&&shows.length===lib.shows.length&&shows.every(s=>lib.shows.some(x=>JSON.stringify(x)===JSON.stringify(s))),snapshotShows=C.clone(shows);
  if(options.includeVersions===false)for(const s of snapshotShows)delete s.versions;
  if(options.handoff)for(const s of snapshotShows){const h=options.handoff;s.handoff={id:C.id('share'),label:String(h.label||tr('排练稿')).trim()||tr('排练稿'),summary:String(h.summary||''),createdAt:new Date().toISOString(),fingerprint:C.showFingerprint(s)};}
  if(options.archivedEdition)for(const s of snapshotShows){const v=options.archivedEdition;s.handoff={id:v.id,label:v.label||tr('未命名版本'),summary:v.summary,createdAt:v.createdAt,fingerprint:C.showFingerprint(s)};}
- try{const files=textFiles(snapshotShows),missing=[],mediaRefs=libraryMediaReferences(snapshotShows);for(const ref of mediaRefs){const f=await resourceFile(ref.key);if(f)files.set(ref.key,f);else missing.push(ref.label);}
-  if(missing.length&&!await confirmAction(tr('以下媒体文件缺失：')+missing.join('、')+tr('。仍要下载不含这些文件的走台数据包吗？')))return;
-  toast(tr('正在打包，请稍候…'));await embedPackageAudio(files,files,mediaRefs);const blob=await makeZip(neatPackageFiles(files));const label=options.handoff||options.archivedEdition?'-'+snapshotShows[0].handoff.label+'-'+snapshotShows[0].handoff.id.slice(-6):'';await download(blob,((shows.length===1?shows[0].title:tr('走台演出库'))+label).replace(/[\\/:*?"<>|]/g,'-')+'.zip');closeModal();if(options.handoff){snapshot();for(const shared of snapshotShows){const live=lib.shows.find(s=>s.id===shared.id);if(live)live.handoff=C.clone(shared.handoff);}changed();renderAll();}if(complete&&!missing.length&&!rootDir&&revision===editVersion)clean();toast(missing.length?tr('已下载走台数据，但缺少媒体文件。补齐后请重新保存。'):options.handoff?tr('分享包已下载，资料版次已记录。'):revision===editVersion?tr('演出包已下载，包含走台、歌词和已连接的音乐。'):tr('演出包已下载；打包期间的新修改仍需保存。'));
+ try{
+  const mediaRefs=libraryMediaReferences(snapshotShows);
+  const label=options.handoff||options.archivedEdition?'-'+snapshotShows[0].handoff.label+'-'+snapshotShows[0].handoff.id.slice(-6):'';
+  const suffix=options.archiveMode==='archive'?'-archive':'';
+  const filename=((shows.length===1?shows[0].title:tr('走台演出库'))+label+suffix).replace(/[\\/:*?"<>|]/g,'-')+'.zip';
+  const nativeRes=await tryNativeStreamingExport(snapshotShows,mediaRefs,filename,options);
+  if(nativeRes?.cancelled)return;
+  let missing=nativeRes?.missing||[];
+  if(!nativeRes){
+   const files=textFiles(snapshotShows);missing=[];
+   for(const ref of mediaRefs){const f=await resourceFile(ref.key);if(f)files.set(ref.key,f);else missing.push(ref.label);}
+   if(missing.length&&!await confirmAction(tr('以下媒体文件缺失：')+missing.join('、')+tr('。仍要下载不含这些文件的走台数据包吗？')))return;
+   toast(tr('正在打包，请稍候…'));
+   if(options.archiveMode!=='archive')await embedPackageAudio(files,files,mediaRefs);
+   const blob=await makeZip(neatPackageFiles(files));
+   await download(blob,filename);
+  }
+  closeModal();if(options.handoff){snapshot(true);for(const shared of snapshotShows){const live=lib.shows.find(s=>s.id===shared.id);if(live)live.handoff=C.clone(shared.handoff);}changed();renderAll();}if(complete&&!missing.length&&!rootDir&&revision===editVersion)clean();toast(missing.length?tr('已下载走台数据，但缺少媒体文件。补齐后请重新保存。'):options.archiveMode==='archive'?tr('轻量归档包已导出，体积更小且完整保留所有走台与素材。'):options.handoff?tr('分享包已下载，资料版次已记录。'):revision===editVersion?tr('演出包已下载，包含走台、歌词和已连接的音乐。'):tr('演出包已下载；打包期间的新修改仍需保存。'));
  }catch(e){if(e?.name!=='AbortError')toast(e.message);}finally{exporting=false;}
 }
 $('#zipInput').onchange=async e=>{try{if(e.target.files[0])await importMap(await readZip(e.target.files[0]));}catch(error){toast(error.message);}e.target.value='';};
@@ -214,10 +470,43 @@ function interfaceReadme(){return PAYLOAD.readmes?.[StageI18n.language]||PAYLOAD
 function interfaceAIGuide(){return PAYLOAD.guides?.[StageI18n.language]||PAYLOAD.guide;}
 function helpDialog(){modal(tr('使用说明与 AI 编辑指南'),ui`<div class="row wrap"><button id="helpReadme" class="selected">使用说明</button><button id="helpAI">大模型指南</button><button id="downloadGuide">下载指南与格式</button></div><pre id="helpText">${esc(interfaceReadme())}</pre><p class="footer-note">应用不内置联网 AI。把演出文件交给外部 AI 修改；先保存你的界面编辑，AI 完成后点“重新加载”。</p>`);$('#helpReadme').onclick=()=>$('#helpText').textContent=interfaceReadme();$('#helpAI').onclick=()=>$('#helpText').textContent=interfaceAIGuide();$('#downloadGuide').onclick=async()=>{download(await makeZip(new Map([['AI-GUIDE.md',PAYLOAD.guide],['schema.json',json(PAYLOAD.schema)],['validate.py',PAYLOAD.validator]])),'Stagebook-AI-Guide.zip');};}
 let draftDB;
+const draftSavedAssetRefs=new Map();
 async function db(){if(draftDB)return draftDB;draftDB=await new Promise((resolve,reject)=>{const r=indexedDB.open('stagebook-offline-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('state');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});return draftDB;}
 async function dbRead(key){const database=await db();return new Promise((resolve,reject)=>{const r=database.transaction('state').objectStore('state').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+async function clearStaleDraftAssets(){
+ try{
+  const database=await db();
+  const keys=await new Promise((resolve,reject)=>{const r=database.transaction('state').objectStore('state').getAllKeys();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error);});
+  const stale=keys.filter(k=>typeof k==='string'&&k.startsWith('audio:'));
+  if(!stale.length)return;
+  await new Promise((resolve,reject)=>{const tx=database.transaction('state','readwrite'),store=tx.objectStore('state');for(const k of stale)store.delete(k);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});
+  draftSavedAssetRefs.clear();
+ }catch{}
+}
 async function saveDraft(){
- if(restoring)return;try{const database=await db();await new Promise((resolve,reject)=>{const tx=database.transaction('state','readwrite'),store=tx.objectStore('state');store.put({library:lib,showId,songId,dirty,when:Date.now(),sourceName:rootDir?.name||null},'draft');for(const [key,file]of pendingAssets)store.put(file,'audio:'+key);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});if(dirty){$('#saveState').textContent=tr('未保存 · 有恢复草稿');$('#saveState').title=tr('浏览器已暂存恢复草稿；点击保存，下载正式演出包。');}}catch(e){if(!saveDraft.warned){toast(tr('浏览器未能保留恢复草稿，请及时手动保存或导出。'));saveDraft.warned=true;}}
+ if(restoring)return;try{
+  const database=await db();
+  const managedDesktopAuto=Boolean(typeof StagebookStorage!=='undefined'&&StagebookStorage.isDesktopManaged?.()&&StagebookStorage.isConnectedToManagedStorage?.()&&StagebookStorage.isAutoSaveEnabled?.());
+  const draftPayload=dirty?{library:lib,showId,songId,dirty:true,when:Date.now(),sourceName:rootDir?.name||null}:{dirty:false,showId,songId,when:Date.now(),sourceName:rootDir?.name||null};
+  const newAssets=[];
+  if(dirty&&!managedDesktopAuto){
+   for(const [key,file]of pendingAssets){
+    if(!file||file.desktopDirId)continue;
+    if((file.size||0)>24*1024*1024)continue;
+    if(draftSavedAssetRefs.get(key)===file)continue;
+    newAssets.push([key,file]);
+   }
+  }
+  await new Promise((resolve,reject)=>{
+   const tx=database.transaction('state','readwrite'),store=tx.objectStore('state');
+   store.put(draftPayload,'draft');
+   for(const [key,file]of newAssets)store.put(file,'audio:'+key);
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+  });
+  for(const [key,file]of newAssets)draftSavedAssetRefs.set(key,file);
+  if(!dirty)void clearStaleDraftAssets();
+  if(dirty){$('#saveState').textContent=tr('未保存 · 有恢复草稿');$('#saveState').title=tr('浏览器已暂存恢复草稿；点击保存，下载正式演出包。');}
+ }catch(e){if(!saveDraft.warned){toast(tr('浏览器未能保留恢复草稿，请及时手动保存或导出。'));saveDraft.warned=true;}}
 }
 function recoverySummary(library,sid,qid,label){
  const shows=library?.shows||[],s=shows.find(s=>s.id===sid)||shows[0],q=s?.songs?.find(q=>q.id===qid)||s?.songs?.[0],songs=shows.reduce((n,s)=>n+(s.songs?.length||0),0);

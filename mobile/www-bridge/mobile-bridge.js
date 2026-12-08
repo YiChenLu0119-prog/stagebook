@@ -719,6 +719,66 @@
     }
   }
 
+  async function readTextBatch(dirId, relPaths) {
+    assertDirId(dirId);
+    await ensureRootDir();
+    const fsPlugin = requireFilesystem();
+    const files = {};
+    const missing = [];
+    for (const rawRel of Array.isArray(relPaths) ? relPaths : []) {
+      const clean = normalizeRelPath(String(rawRel || ''));
+      if (!clean) {
+        missing.push(String(rawRel || ''));
+        continue;
+      }
+      try {
+        const res = await fsPlugin.readFile({ path: toStoragePath(clean), directory: DOCUMENTS_DIR, encoding: 'utf8' });
+        if (typeof res?.data === 'string') {
+          files[clean] = res.data;
+        } else {
+          missing.push(clean);
+        }
+      } catch {
+        missing.push(clean);
+      }
+    }
+    return { files, missing };
+  }
+
+  async function writeTextBatch(dirId, entries) {
+    assertDirId(dirId);
+    await ensureRootDir();
+    const fsPlugin = requireFilesystem();
+    let written = 0;
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      if (!entry || typeof entry.relPath !== 'string' || typeof entry.text !== 'string') continue;
+      const clean = normalizeRelPath(entry.relPath);
+      const targetPath = toStoragePath(clean);
+      const slash = targetPath.lastIndexOf('/');
+      if (slash > 0) await ensureDirectoryExists(targetPath.slice(0, slash));
+      await fsPlugin.writeFile({ path: targetPath, directory: DOCUMENTS_DIR, data: entry.text, encoding: 'utf8', recursive: true });
+      written++;
+    }
+    return { written };
+  }
+
+  async function deduplicateStorage() {
+    const stats = await getStorageStats();
+    let removedSidecars = 0;
+    let freedBytes = 0;
+    for (const rel of stats.allPaths || []) {
+      if (String(rel).endsWith('.stagebook.js')) {
+        try {
+          const info = await requireFilesystem().stat({ path: toStoragePath(rel), directory: DOCUMENTS_DIR });
+          await deletePath(MANAGED_DIR_ID, rel);
+          removedSidecars++;
+          freedBytes += Number(info?.size) || 0;
+        } catch {}
+      }
+    }
+    return { deduplicatedFiles: 0, removedSidecars, prunedVaultFiles: 0, freedBytes };
+  }
+
   // Expose StagebookDesktop contract consumed by src/desktop-bridge.js & src/storage-manager.js.
   // Deliberately omit openZipFile so mobile Storage Manager falls back to native <input type="file" accept=".zip">.
   window.StagebookDesktop = Object.freeze({
@@ -736,6 +796,8 @@
     statPath,
     readFile,
     writeFile,
+    readTextBatch,
+    writeTextBatch,
     mkdir,
     deletePath,
     saveDownload,
@@ -743,6 +805,7 @@
     recordRecent: async () => [],
     getStorageInfo,
     getStorageStats,
+    deduplicateStorage,
     pruneBackups,
     changeStorageLocation: async () => ({ cancelled: true }),
     resetStorageLocation: async () => getStorageInfo(),

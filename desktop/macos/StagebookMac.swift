@@ -3,11 +3,195 @@ import WebKit
 import UniformTypeIdentifiers
 import Network
 import Darwin
+import CryptoKit
+import Compression
+
+// MARK: - Streaming ZIP & Hashing Helpers
+
+private let stagebookCRC32Table: [UInt32] = {
+    (0..<256).map { i -> UInt32 in
+        var c = UInt32(i)
+        for _ in 0..<8 {
+            c = (c & 1) != 0 ? (0xedb88320 ^ (c >> 1)) : (c >> 1)
+        }
+        return c
+    }
+}()
+
+private func stagebookUpdateCRC32(_ crc: UInt32, data: Data) -> UInt32 {
+    var c = crc
+    data.withUnsafeBytes { raw in
+        guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+        for i in 0..<raw.count {
+            c = stagebookCRC32Table[Int((c ^ UInt32(ptr[i])) & 0xff)] ^ (c >> 8)
+        }
+    }
+    return c
+}
+
+private func stagebookSHA256File(_ url: URL) throws -> String {
+    let fh = try FileHandle(forReadingFrom: url)
+    defer { try? fh.close() }
+    var hasher = SHA256()
+    while true {
+        let chunk = try fh.read(upToCount: 1024 * 1024) ?? Data()
+        if chunk.isEmpty { break }
+        hasher.update(data: chunk)
+    }
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+private func stagebookIsSafeArchivePath(_ relPath: String) -> Bool {
+    if relPath.isEmpty || relPath.hasPrefix("/") || relPath.contains("\\") || relPath.contains("\0") {
+        return false
+    }
+    if relPath.count >= 2 && relPath[relPath.index(after: relPath.startIndex)] == ":" {
+        return false
+    }
+    let parts = relPath.split(separator: "/", omittingEmptySubsequences: false)
+    for seg in parts {
+        if seg.isEmpty || seg == "." || seg == ".." { return false }
+    }
+    return true
+}
+
+private func stagebookShouldStoreUncompressed(_ arcPath: String) -> Bool {
+    let ext = (arcPath as NSString).pathExtension.lowercased()
+    return ["mp3", "mp4", "m4a", "webm", "mov", "jpg", "jpeg", "png", "webp", "ogg", "aac"].contains(ext)
+}
+
+private func stagebookCompressRawDeflate(_ input: Data) -> Data? {
+    if input.isEmpty { return Data() }
+    var stream = compression_stream(dst_ptr: UnsafeMutablePointer<UInt8>.allocate(capacity: 1), dst_size: 0, src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!, src_size: 0, state: nil)
+    stream.dst_ptr.deallocate()
+    guard compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+        return nil
+    }
+    defer { compression_stream_destroy(&stream) }
+    let chunkCap = 65536
+    let dstBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkCap)
+    defer { dstBuf.deallocate() }
+    var output = Data()
+    return input.withUnsafeBytes { raw -> Data? in
+        guard let srcBase = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return Data() }
+        stream.src_ptr = srcBase
+        stream.src_size = raw.count
+        while true {
+            stream.dst_ptr = dstBuf
+            stream.dst_size = chunkCap
+            let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+            let produced = chunkCap - stream.dst_size
+            if produced > 0 { output.append(dstBuf, count: produced) }
+            if status == COMPRESSION_STATUS_END { return output }
+            if status != COMPRESSION_STATUS_OK { return nil }
+        }
+    }
+}
+
+private func stagebookInflateRawDeflate(_ input: Data, to outHandle: FileHandle) throws -> Int {
+    if input.isEmpty { return 0 }
+    var stream = compression_stream(dst_ptr: UnsafeMutablePointer<UInt8>.allocate(capacity: 1), dst_size: 0, src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!, src_size: 0, state: nil)
+    stream.dst_ptr.deallocate()
+    guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+        throw NSError(domain: "StagebookDesktop", code: 20, userInfo: [NSLocalizedDescriptionKey: "Failed to initialize ZIP inflate stream"])
+    }
+    defer { compression_stream_destroy(&stream) }
+    let chunkCap = 131072
+    let dstBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkCap)
+    defer { dstBuf.deallocate() }
+    var totalOut = 0
+    try input.withUnsafeBytes { raw in
+        guard let srcBase = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+        stream.src_ptr = srcBase
+        stream.src_size = raw.count
+        while true {
+            stream.dst_ptr = dstBuf
+            stream.dst_size = chunkCap
+            let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+            let produced = chunkCap - stream.dst_size
+            if produced > 0 {
+                try outHandle.write(contentsOf: Data(bytesNoCopy: dstBuf, count: produced, deallocator: .none))
+                totalOut += produced
+            }
+            if status == COMPRESSION_STATUS_END { break }
+            if status != COMPRESSION_STATUS_OK {
+                throw NSError(domain: "StagebookDesktop", code: 21, userInfo: [NSLocalizedDescriptionKey: "Corrupt compressed ZIP stream"])
+            }
+        }
+    }
+    return totalOut
+}
+
+private func readLE16(_ data: Data, _ off: Int) -> UInt16 {
+    UInt16(data[off]) | (UInt16(data[off + 1]) << 8)
+}
+private func readLE32(_ data: Data, _ off: Int) -> UInt32 {
+    UInt32(data[off]) | (UInt32(data[off + 1]) << 8) | (UInt32(data[off + 2]) << 16) | (UInt32(data[off + 3]) << 24)
+}
+private func readLE64(_ data: Data, _ off: Int) -> UInt64 {
+    UInt64(readLE32(data, off)) | (UInt64(readLE32(data, off + 4)) << 32)
+}
+private func appendLE16(_ d: inout Data, _ v: UInt16) {
+    var x = v.littleEndian; Swift.withUnsafeBytes(of: &x) { d.append(contentsOf: $0) }
+}
+private func appendLE32(_ d: inout Data, _ v: UInt32) {
+    var x = v.littleEndian; Swift.withUnsafeBytes(of: &x) { d.append(contentsOf: $0) }
+}
+private func appendLE64(_ d: inout Data, _ v: UInt64) {
+    var x = v.littleEndian; Swift.withUnsafeBytes(of: &x) { d.append(contentsOf: $0) }
+}
+
+private func stagebookLinkOrCopyAtomic(from src: URL, to dst: URL) throws {
+    let fm = FileManager.default
+    let parent = dst.deletingLastPathComponent()
+    try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+    let tmp = parent.appendingPathComponent(".stagebook-link-\(UUID().uuidString)")
+    defer { if fm.fileExists(atPath: tmp.path) { try? fm.removeItem(at: tmp) } }
+    do {
+        try fm.linkItem(at: src, to: tmp)
+    } catch {
+        try fm.copyItem(at: src, to: tmp)
+    }
+    if fm.fileExists(atPath: dst.path) {
+        _ = try fm.replaceItemAt(dst, withItemAt: tmp, backupItemName: nil, options: [])
+    } else {
+        try fm.moveItem(at: tmp, to: dst)
+    }
+}
+
+private func stagebookFileStat(_ path: String) -> stat? {
+    var st = stat()
+    guard lstat(path, &st) == 0 else { return nil }
+    return st
+}
 
 // MARK: - Path & File Registry
 
 final class DesktopFileRegistry {
+    private final class ActiveWriteJob {
+        let handle: FileHandle
+        let tmpURL: URL
+        let targetURL: URL
+        let rootURL: URL
+        let deduplicate: Bool
+        var hasher: SHA256
+        var bytesWritten: Int64
+
+        init(handle: FileHandle, tmpURL: URL, targetURL: URL, rootURL: URL, deduplicate: Bool) {
+            self.handle = handle
+            self.tmpURL = tmpURL
+            self.targetURL = targetURL
+            self.rootURL = rootURL
+            self.deduplicate = deduplicate
+            self.hasher = SHA256()
+            self.bytesWritten = 0
+        }
+    }
+
+    private let stateLock = NSLock()
     private var directories: [String: URL] = [:]
+    private var tempDirectories: Set<String> = []
+    private var activeWrites: [String: ActiveWriteJob] = [:]
     private let fm = FileManager.default
     private let recentKey = "StagebookRecentProductionsV1"
     private let customStorageKey = "StagebookCustomStoragePathV1"
@@ -26,6 +210,8 @@ final class DesktopFileRegistry {
 
     func registerDirectory(_ url: URL) -> [String: Any] {
         let canonical = url.resolvingSymlinksInPath().standardizedFileURL
+        stateLock.lock()
+        defer { stateLock.unlock() }
         for (existingId, existingURL) in directories where existingURL.path == canonical.path {
             return ["id": existingId, "name": canonical.lastPathComponent, "path": canonical.path]
         }
@@ -35,7 +221,9 @@ final class DesktopFileRegistry {
     }
 
     func directoryURL(for id: String) -> URL? {
-        directories[id]
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return directories[id]
     }
 
     func openDirectoryByPath(_ path: String) -> [String: Any]? {
@@ -48,7 +236,7 @@ final class DesktopFileRegistry {
     }
 
     func resolveSafeURL(dirId: String, relPath: String) throws -> URL {
-        guard let root = directories[dirId] else {
+        guard let root = directoryURL(for: dirId) else {
             throw NSError(domain: "StagebookDesktop", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unknown directory handle"])
         }
         if relPath.isEmpty {
@@ -121,6 +309,580 @@ final class DesktopFileRegistry {
         }
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
+    }
+
+    func statFileSize(dirId: String, relPath: String) throws -> Int64? {
+        let url = try resolveSafeURL(dirId: dirId, relPath: relPath)
+        guard let st = stagebookFileStat(url.path) else { return nil }
+        let mode = st.st_mode & S_IFMT
+        if mode != S_IFREG { return nil }
+        return Int64(st.st_size)
+    }
+
+    func readTextBatch(dirId: String, relPaths: [String]) throws -> [String: Any] {
+        var files: [String: String] = [:]
+        var missing: [String] = []
+        for relPath in relPaths {
+            let url = try resolveSafeURL(dirId: dirId, relPath: relPath)
+            guard let st = stagebookFileStat(url.path), (st.st_mode & S_IFMT) == S_IFREG else {
+                missing.append(relPath)
+                continue
+            }
+            let text = try String(contentsOf: url, encoding: .utf8)
+            files[relPath] = text
+        }
+        return ["files": files, "missing": missing]
+    }
+
+    func writeTextBatch(dirId: String, entries: [[String: Any]]) throws -> [String: Any] {
+        var written = 0
+        for entry in entries {
+            guard let relPath = entry["relPath"] as? String,
+                  let text = entry["text"] as? String else {
+                throw NSError(domain: "StagebookDesktop", code: 10, userInfo: [NSLocalizedDescriptionKey: "Invalid text batch entry"])
+            }
+            let url = try resolveSafeURL(dirId: dirId, relPath: relPath)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url, options: .atomic)
+            written += 1
+        }
+        return ["written": written]
+    }
+
+    private func vaultURLForHash(rootURL: URL, sha256: String, ext: String) -> URL {
+        let lower = ext.lowercased()
+        let safeExt = (!lower.isEmpty && lower.count <= 8 && lower.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }) ? ".\(lower)" : ".bin"
+        let prefix = String(sha256.prefix(2))
+        return rootURL
+            .appendingPathComponent(".stagebook-vault", isDirectory: true)
+            .appendingPathComponent("sha256", isDirectory: true)
+            .appendingPathComponent(prefix, isDirectory: true)
+            .appendingPathComponent("\(sha256)\(safeExt)")
+    }
+
+    func beginFileWrite(dirId: String, relPath: String, deduplicate: Bool) throws -> [String: Any] {
+        guard let rootURL = directoryURL(for: dirId) else {
+            throw NSError(domain: "StagebookDesktop", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unknown directory handle"])
+        }
+        let targetURL = try resolveSafeURL(dirId: dirId, relPath: relPath)
+        let parentDir = targetURL.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let uploadId = UUID().uuidString.lowercased()
+        let tmpURL = parentDir.appendingPathComponent(".stagebook-stream-\(uploadId).tmp")
+        fm.createFile(atPath: tmpURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: tmpURL)
+        let job = ActiveWriteJob(handle: handle, tmpURL: tmpURL, targetURL: targetURL, rootURL: rootURL, deduplicate: deduplicate)
+        stateLock.lock()
+        activeWrites[uploadId] = job
+        stateLock.unlock()
+        return ["uploadId": uploadId]
+    }
+
+    func appendFileChunk(uploadId: String, base64Chunk: String) throws -> [String: Any] {
+        stateLock.lock()
+        let job = activeWrites[uploadId]
+        stateLock.unlock()
+        guard let job = job else {
+            throw NSError(domain: "StagebookDesktop", code: 11, userInfo: [NSLocalizedDescriptionKey: "Unknown upload handle"])
+        }
+        guard let chunk = Data(base64Encoded: base64Chunk) else {
+            throw NSError(domain: "StagebookDesktop", code: 12, userInfo: [NSLocalizedDescriptionKey: "Invalid chunk payload"])
+        }
+        if !chunk.isEmpty {
+            try job.handle.write(contentsOf: chunk)
+            job.hasher.update(data: chunk)
+            job.bytesWritten += Int64(chunk.count)
+        }
+        return ["bytesWritten": job.bytesWritten]
+    }
+
+    func commitFileWrite(uploadId: String) throws -> [String: Any] {
+        stateLock.lock()
+        let job = activeWrites.removeValue(forKey: uploadId)
+        stateLock.unlock()
+        guard let job = job else {
+            throw NSError(domain: "StagebookDesktop", code: 11, userInfo: [NSLocalizedDescriptionKey: "Unknown upload handle"])
+        }
+        do {
+            try job.handle.close()
+            let sha256 = job.hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            var deduplicated = false
+            if job.deduplicate {
+                let vaultURL = vaultURLForHash(rootURL: job.rootURL, sha256: sha256, ext: job.targetURL.pathExtension)
+                try fm.createDirectory(at: vaultURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if fm.fileExists(atPath: vaultURL.path) {
+                    deduplicated = true
+                    try? fm.removeItem(at: job.tmpURL)
+                } else {
+                    try fm.moveItem(at: job.tmpURL, to: vaultURL)
+                }
+                try stagebookLinkOrCopyAtomic(from: vaultURL, to: job.targetURL)
+            } else {
+                if fm.fileExists(atPath: job.targetURL.path) {
+                    _ = try fm.replaceItemAt(job.targetURL, withItemAt: job.tmpURL, backupItemName: nil, options: [])
+                } else {
+                    try fm.moveItem(at: job.tmpURL, to: job.targetURL)
+                }
+            }
+            return ["ok": true, "size": job.bytesWritten, "sha256": sha256, "deduplicated": deduplicated] as [String: Any]
+        } catch {
+            try? job.handle.close()
+            try? fm.removeItem(at: job.tmpURL)
+            throw error
+        }
+    }
+
+    func abortFileWrite(uploadId: String) -> Bool {
+        stateLock.lock()
+        let job = activeWrites.removeValue(forKey: uploadId)
+        stateLock.unlock()
+        guard let job = job else { return false }
+        try? job.handle.close()
+        try? fm.removeItem(at: job.tmpURL)
+        return true
+    }
+
+    func copyAssetBetweenDirs(srcDirId: String, srcRel: String, dstDirId: String, dstRel: String, deduplicate: Bool) throws -> [String: Any] {
+        let srcURL = try resolveSafeURL(dirId: srcDirId, relPath: srcRel)
+        guard let dstRoot = directoryURL(for: dstDirId) else {
+            throw NSError(domain: "StagebookDesktop", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unknown destination directory handle"])
+        }
+        let dstURL = try resolveSafeURL(dirId: dstDirId, relPath: dstRel)
+        guard let srcSt = stagebookFileStat(srcURL.path), (srcSt.st_mode & S_IFMT) == S_IFREG else {
+            throw NSError(domain: "StagebookDesktop", code: 13, userInfo: [NSLocalizedDescriptionKey: "Source asset not found: \(srcRel)"])
+        }
+        let sha256 = try stagebookSHA256File(srcURL)
+        var deduplicated = false
+        if deduplicate {
+            let vaultURL = vaultURLForHash(rootURL: dstRoot, sha256: sha256, ext: dstURL.pathExtension)
+            try fm.createDirectory(at: vaultURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: vaultURL.path) {
+                deduplicated = true
+            } else {
+                try stagebookLinkOrCopyAtomic(from: srcURL, to: vaultURL)
+            }
+            try stagebookLinkOrCopyAtomic(from: vaultURL, to: dstURL)
+        } else {
+            try stagebookLinkOrCopyAtomic(from: srcURL, to: dstURL)
+        }
+        return ["ok": true, "size": Int64(srcSt.st_size), "sha256": sha256, "deduplicated": deduplicated] as [String: Any]
+    }
+
+    func extractZipFileToTempDir(_ zipURL: URL) throws -> [String: Any] {
+        let canonicalZip = zipURL.resolvingSymlinksInPath().standardizedFileURL
+        guard let st = stagebookFileStat(canonicalZip.path), (st.st_mode & S_IFMT) == S_IFREG else {
+            throw NSError(domain: "StagebookDesktop", code: 22, userInfo: [NSLocalizedDescriptionKey: "ZIP file not found"])
+        }
+        let fileSize = UInt64(st.st_size)
+        guard fileSize >= 22 else {
+            throw NSError(domain: "StagebookDesktop", code: 23, userInfo: [NSLocalizedDescriptionKey: "Invalid ZIP archive"])
+        }
+        let fh = try FileHandle(forReadingFrom: canonicalZip)
+        defer { try? fh.close() }
+
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("stagebook-zip-import-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+
+        do {
+            let tailLen = Int(min(fileSize, 65557))
+            let tailOffset = fileSize - UInt64(tailLen)
+            try fh.seek(toOffset: tailOffset)
+            let tailData = try fh.read(upToCount: tailLen) ?? Data()
+            var eocdPos = -1
+            if tailData.count >= 22 {
+                for i in stride(from: tailData.count - 22, through: 0, by: -1) {
+                    if readLE32(tailData, i) == 0x06054b50 && i + 22 + Int(readLE16(tailData, i + 20)) == tailData.count {
+                        eocdPos = i
+                        break
+                    }
+                }
+            }
+            guard eocdPos >= 0 else {
+                throw NSError(domain: "StagebookDesktop", code: 24, userInfo: [NSLocalizedDescriptionKey: "ZIP central directory not found"])
+            }
+            var entryCount = UInt64(readLE16(tailData, eocdPos + 10))
+            var cdSize = UInt64(readLE32(tailData, eocdPos + 12))
+            var cdOffset = UInt64(readLE32(tailData, eocdPos + 16))
+            if entryCount == 0xffff || cdSize == 0xffffffff || cdOffset == 0xffffffff {
+                let locPos = eocdPos - 20
+                if locPos >= 0 && readLE32(tailData, locPos) == 0x07064b50 {
+                    let z64Offset = readLE64(tailData, locPos + 8)
+                    try fh.seek(toOffset: z64Offset)
+                    let z64 = try fh.read(upToCount: 56) ?? Data()
+                    if z64.count == 56 && readLE32(z64, 0) == 0x06064b50 {
+                        entryCount = readLE64(z64, 32)
+                        cdSize = readLE64(z64, 40)
+                        cdOffset = readLE64(z64, 48)
+                    }
+                }
+            }
+            guard entryCount <= 25000, cdOffset + cdSize <= fileSize else {
+                throw NSError(domain: "StagebookDesktop", code: 25, userInfo: [NSLocalizedDescriptionKey: "Corrupt ZIP central directory"])
+            }
+            try fh.seek(toOffset: cdOffset)
+            let cdData = try fh.read(upToCount: Int(cdSize)) ?? Data()
+            guard cdData.count == Int(cdSize) else {
+                throw NSError(domain: "StagebookDesktop", code: 25, userInfo: [NSLocalizedDescriptionKey: "Corrupt ZIP central directory"])
+            }
+
+            let stagingPrefix = stagingDir.path.hasSuffix("/") ? stagingDir.path : stagingDir.path + "/"
+            var pos = 0
+            var fileCount = 0
+            var totalBytes: Int64 = 0
+
+            for _ in 0..<Int(entryCount) {
+                guard pos + 46 <= cdData.count, readLE32(cdData, pos) == 0x02014b50 else {
+                    throw NSError(domain: "StagebookDesktop", code: 26, userInfo: [NSLocalizedDescriptionKey: "Corrupt ZIP entry header"])
+                }
+                let method = readLE16(cdData, pos + 10)
+                var compSize = UInt64(readLE32(cdData, pos + 20))
+                var uncompSize = UInt64(readLE32(cdData, pos + 24))
+                let nameLen = Int(readLE16(cdData, pos + 28))
+                let extraLen = Int(readLE16(cdData, pos + 30))
+                let commentLen = Int(readLE16(cdData, pos + 32))
+                let extAttr = readLE32(cdData, pos + 38)
+                var localOffset = UInt64(readLE32(cdData, pos + 42))
+                let nameStart = pos + 46
+                let extraStart = nameStart + nameLen
+                pos = extraStart + extraLen + commentLen
+                guard pos <= cdData.count else {
+                    throw NSError(domain: "StagebookDesktop", code: 26, userInfo: [NSLocalizedDescriptionKey: "Corrupt ZIP entry bounds"])
+                }
+
+                if uncompSize == 0xffffffff || compSize == 0xffffffff || localOffset == 0xffffffff {
+                    var ep = extraStart
+                    let extraEnd = extraStart + extraLen
+                    while ep + 4 <= extraEnd {
+                        let hdrId = readLE16(cdData, ep)
+                        let dataSz = Int(readLE16(cdData, ep + 2))
+                        ep += 4
+                        if hdrId == 0x0001 && ep + dataSz <= extraEnd {
+                            var zp = ep
+                            if uncompSize == 0xffffffff && zp + 8 <= ep + dataSz { uncompSize = readLE64(cdData, zp); zp += 8 }
+                            if compSize == 0xffffffff && zp + 8 <= ep + dataSz { compSize = readLE64(cdData, zp); zp += 8 }
+                            if localOffset == 0xffffffff && zp + 8 <= ep + dataSz { localOffset = readLE64(cdData, zp) }
+                            break
+                        }
+                        ep += dataSz
+                    }
+                }
+
+                let nameData = cdData.subdata(in: nameStart..<(nameStart + nameLen))
+                guard let entryName = String(data: nameData, encoding: .utf8) else {
+                    throw NSError(domain: "StagebookDesktop", code: 27, userInfo: [NSLocalizedDescriptionKey: "Invalid UTF-8 ZIP filename"])
+                }
+                if entryName.hasSuffix("/") { continue }
+                if entryName.hasPrefix("__MACOSX/") || entryName.split(separator: "/").contains(where: { $0.hasPrefix("._") || $0 == ".DS_Store" }) {
+                    continue
+                }
+                let unixMode = (extAttr >> 16) & 0o170000
+                if unixMode == 0o120000 { continue }
+                guard stagebookIsSafeArchivePath(entryName) else {
+                    throw NSError(domain: "StagebookDesktop", code: 28, userInfo: [NSLocalizedDescriptionKey: "Unsafe path in ZIP: \(entryName)"])
+                }
+
+                try fh.seek(toOffset: localOffset)
+                let localHdr = try fh.read(upToCount: 30) ?? Data()
+                guard localHdr.count == 30, readLE32(localHdr, 0) == 0x04034b50 else {
+                    throw NSError(domain: "StagebookDesktop", code: 29, userInfo: [NSLocalizedDescriptionKey: "Corrupt ZIP local header"])
+                }
+                let dataOffset = localOffset + 30 + UInt64(readLE16(localHdr, 26)) + UInt64(readLE16(localHdr, 28))
+                guard dataOffset + compSize <= fileSize else {
+                    throw NSError(domain: "StagebookDesktop", code: 29, userInfo: [NSLocalizedDescriptionKey: "Corrupt ZIP entry data bounds"])
+                }
+
+                let outURL = stagingDir.appendingPathComponent(entryName).standardizedFileURL
+                guard outURL.path.hasPrefix(stagingPrefix) else {
+                    throw NSError(domain: "StagebookDesktop", code: 28, userInfo: [NSLocalizedDescriptionKey: "ZIP path escapes staging directory"])
+                }
+                try fm.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                fm.createFile(atPath: outURL.path, contents: nil)
+                let outFH = try FileHandle(forWritingTo: outURL)
+                defer { try? outFH.close() }
+
+                try fh.seek(toOffset: dataOffset)
+                if method == 0 {
+                    var remaining = compSize
+                    while remaining > 0 {
+                        let toRead = Int(min(remaining, 1024 * 1024))
+                        let chunk = try fh.read(upToCount: toRead) ?? Data()
+                        if chunk.isEmpty { throw NSError(domain: "StagebookDesktop", code: 30, userInfo: [NSLocalizedDescriptionKey: "Unexpected EOF in ZIP entry"]) }
+                        try outFH.write(contentsOf: chunk)
+                        remaining -= UInt64(chunk.count)
+                    }
+                } else if method == 8 {
+                    let compData = try fh.read(upToCount: Int(compSize)) ?? Data()
+                    guard UInt64(compData.count) == compSize else {
+                        throw NSError(domain: "StagebookDesktop", code: 30, userInfo: [NSLocalizedDescriptionKey: "Unexpected EOF in compressed ZIP entry"])
+                    }
+                    let written = try stagebookInflateRawDeflate(compData, to: outFH)
+                    if UInt64(written) != uncompSize {
+                        throw NSError(domain: "StagebookDesktop", code: 31, userInfo: [NSLocalizedDescriptionKey: "ZIP entry size mismatch"])
+                    }
+                } else {
+                    throw NSError(domain: "StagebookDesktop", code: 32, userInfo: [NSLocalizedDescriptionKey: "Unsupported ZIP compression method \(method)"])
+                }
+                fileCount += 1
+                totalBytes += Int64(uncompSize)
+            }
+
+            let reg = registerDirectory(stagingDir)
+            let dirId = reg["id"] as? String ?? ""
+            stateLock.lock()
+            tempDirectories.insert(dirId)
+            stateLock.unlock()
+            return [
+                "dirId": dirId,
+                "name": canonicalZip.deletingPathExtension().lastPathComponent,
+                "zipName": canonicalZip.lastPathComponent,
+                "path": reg["path"] as? String ?? stagingDir.path,
+                "fileCount": fileCount,
+                "totalBytes": totalBytes
+            ] as [String: Any]
+        } catch {
+            try? fm.removeItem(at: stagingDir)
+            throw error
+        }
+    }
+
+    func releaseTempDirectory(dirId: String) -> Bool {
+        stateLock.lock()
+        let wasTemp = tempDirectories.remove(dirId) != nil
+        let url = wasTemp ? directories.removeValue(forKey: dirId) : nil
+        stateLock.unlock()
+        if let dirURL = url {
+            try? fm.removeItem(at: dirURL)
+        }
+        return wasTemp
+    }
+
+    func writeNativeZip(to outputURL: URL, spec: [String: Any]) throws -> [String: Any] {
+        let textEntries = spec["textEntries"] as? [[String: Any]] ?? []
+        let diskEntries = spec["diskEntries"] as? [[String: Any]] ?? []
+        guard textEntries.count + diskEntries.count <= 25000 else {
+            throw NSError(domain: "StagebookDesktop", code: 33, userInfo: [NSLocalizedDescriptionKey: "Too many ZIP entries"])
+        }
+
+        let parentDir = outputURL.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let tmpZip = parentDir.appendingPathComponent(".stagebook-zip-\(UUID().uuidString).tmp")
+        fm.createFile(atPath: tmpZip.path, contents: nil)
+        let outFH = try FileHandle(forWritingTo: tmpZip)
+
+        struct CentralRec {
+            let nameData: Data
+            let method: UInt16
+            let crc: UInt32
+            let compSize: UInt64
+            let uncompSize: UInt64
+            let entryOffset: UInt64
+            let useZip64: Bool
+        }
+        var central: [CentralRec] = []
+        var offset: UInt64 = 0
+
+        func writeLocalHeader(arcPath: String, method: UInt16, crc: UInt32, compSize: UInt64, uncompSize: UInt64) throws {
+            let nameData = Data(arcPath.utf8)
+            let useZip64 = offset >= 0xffffffff || compSize >= 0xffffffff || uncompSize >= 0xffffffff
+            var extra = Data()
+            if useZip64 {
+                appendLE16(&extra, 0x0001)
+                appendLE16(&extra, 16)
+                appendLE64(&extra, uncompSize)
+                appendLE64(&extra, compSize)
+            }
+            var hdr = Data(capacity: 30)
+            appendLE32(&hdr, 0x04034b50)
+            appendLE16(&hdr, useZip64 ? 45 : 20)
+            appendLE16(&hdr, 0x0800)
+            appendLE16(&hdr, method)
+            appendLE16(&hdr, 0)
+            appendLE16(&hdr, 0)
+            appendLE32(&hdr, crc)
+            appendLE32(&hdr, useZip64 ? 0xffffffff : UInt32(compSize))
+            appendLE32(&hdr, useZip64 ? 0xffffffff : UInt32(uncompSize))
+            appendLE16(&hdr, UInt16(nameData.count))
+            appendLE16(&hdr, UInt16(extra.count))
+
+            let entryOffset = offset
+            try outFH.write(contentsOf: hdr)
+            try outFH.write(contentsOf: nameData)
+            if !extra.isEmpty { try outFH.write(contentsOf: extra) }
+            offset += UInt64(hdr.count + nameData.count + extra.count)
+            central.append(CentralRec(nameData: nameData, method: method, crc: crc, compSize: compSize, uncompSize: uncompSize, entryOffset: entryOffset, useZip64: useZip64))
+        }
+
+        func writeDataEntry(arcPath: String, raw: Data) throws {
+            guard stagebookIsSafeArchivePath(arcPath) else {
+                throw NSError(domain: "StagebookDesktop", code: 34, userInfo: [NSLocalizedDescriptionKey: "Unsafe archive path: \(arcPath)"])
+            }
+            let crc = stagebookUpdateCRC32(0xffffffff, data: raw) ^ 0xffffffff
+            var method: UInt16 = 0
+            var payload = raw
+            if !stagebookShouldStoreUncompressed(arcPath) && raw.count >= 64,
+               let deflated = stagebookCompressRawDeflate(raw),
+               deflated.count < raw.count {
+                method = 8
+                payload = deflated
+            }
+            try writeLocalHeader(arcPath: arcPath, method: method, crc: crc, compSize: UInt64(payload.count), uncompSize: UInt64(raw.count))
+            if !payload.isEmpty {
+                try outFH.write(contentsOf: payload)
+                offset += UInt64(payload.count)
+            }
+        }
+
+        func writeDiskEntry(arcPath: String, fileURL: URL) throws {
+            guard stagebookIsSafeArchivePath(arcPath) else {
+                throw NSError(domain: "StagebookDesktop", code: 34, userInfo: [NSLocalizedDescriptionKey: "Unsafe archive path: \(arcPath)"])
+            }
+            guard let st = stagebookFileStat(fileURL.path), (st.st_mode & S_IFMT) == S_IFREG else {
+                throw NSError(domain: "StagebookDesktop", code: 35, userInfo: [NSLocalizedDescriptionKey: "Missing export asset"])
+            }
+            let size = UInt64(st.st_size)
+            if !stagebookShouldStoreUncompressed(arcPath) && size <= 32 * 1024 * 1024 {
+                try writeDataEntry(arcPath: arcPath, raw: try Data(contentsOf: fileURL))
+                return
+            }
+            let rfh = try FileHandle(forReadingFrom: fileURL)
+            defer { try? rfh.close() }
+            var crc: UInt32 = 0xffffffff
+            while true {
+                let chunk = try rfh.read(upToCount: 1024 * 1024) ?? Data()
+                if chunk.isEmpty { break }
+                crc = stagebookUpdateCRC32(crc, data: chunk)
+            }
+            crc ^= 0xffffffff
+            try writeLocalHeader(arcPath: arcPath, method: 0, crc: crc, compSize: size, uncompSize: size)
+            try rfh.seek(toOffset: 0)
+            while true {
+                let chunk = try rfh.read(upToCount: 1024 * 1024) ?? Data()
+                if chunk.isEmpty { break }
+                try outFH.write(contentsOf: chunk)
+                offset += UInt64(chunk.count)
+            }
+        }
+
+        do {
+            for item in textEntries {
+                guard let arcPath = item["arcPath"] as? String else { continue }
+                let text = item["text"] as? String ?? ""
+                try writeDataEntry(arcPath: arcPath, raw: Data(text.utf8))
+            }
+            for item in diskEntries {
+                guard let arcPath = item["arcPath"] as? String,
+                      let dirId = item["dirId"] as? String,
+                      let relPath = item["relPath"] as? String else { continue }
+                let srcURL = try resolveSafeURL(dirId: dirId, relPath: relPath)
+                if let sidecarKey = item["sidecarKey"] as? String, !sidecarKey.isEmpty {
+                    let mimeType = item["mimeType"] as? String ?? "application/octet-stream"
+                    let start = UInt64(max(0, (item["chunkStart"] as? NSNumber)?.int64Value ?? 0))
+                    let reqLen = (item["chunkLength"] as? NSNumber)?.intValue
+                    let rfh = try FileHandle(forReadingFrom: srcURL)
+                    defer { try? rfh.close() }
+                    try rfh.seek(toOffset: start)
+                    let slice: Data
+                    if let len = reqLen {
+                        slice = try rfh.read(upToCount: max(0, len)) ?? Data()
+                    } else {
+                        slice = try rfh.readToEnd() ?? Data()
+                    }
+                    let keyJson = String(data: try JSONSerialization.data(withJSONObject: [sidecarKey]), encoding: .utf8) ?? "[\"\"]"
+                    let keyLiteral = String(keyJson.dropFirst().dropLast()).replacingOccurrences(of: "<", with: "\\u003c")
+                    let objJson = String(data: try JSONSerialization.data(withJSONObject: ["mimeType": mimeType, "base64": slice.base64EncodedString()]), encoding: .utf8) ?? "{}"
+                    let sidecar = "globalThis.StagebookLocalAssets=globalThis.StagebookLocalAssets||Object.create(null);globalThis.StagebookLocalAssets[\(keyLiteral)]=\(objJson);\n"
+                    try writeDataEntry(arcPath: arcPath, raw: Data(sidecar.utf8))
+                } else {
+                    try writeDiskEntry(arcPath: arcPath, fileURL: srcURL)
+                }
+            }
+
+            let cdStart = offset
+            var cdSize: UInt64 = 0
+            for rec in central {
+                var extra = Data()
+                if rec.useZip64 {
+                    appendLE16(&extra, 0x0001)
+                    appendLE16(&extra, 24)
+                    appendLE64(&extra, rec.uncompSize)
+                    appendLE64(&extra, rec.compSize)
+                    appendLE64(&extra, rec.entryOffset)
+                }
+                var cd = Data(capacity: 46)
+                appendLE32(&cd, 0x02014b50)
+                appendLE16(&cd, rec.useZip64 ? 45 : 20)
+                appendLE16(&cd, rec.useZip64 ? 45 : 20)
+                appendLE16(&cd, 0x0800)
+                appendLE16(&cd, rec.method)
+                appendLE16(&cd, 0)
+                appendLE16(&cd, 0)
+                appendLE32(&cd, rec.crc)
+                appendLE32(&cd, rec.useZip64 ? 0xffffffff : UInt32(rec.compSize))
+                appendLE32(&cd, rec.useZip64 ? 0xffffffff : UInt32(rec.uncompSize))
+                appendLE16(&cd, UInt16(rec.nameData.count))
+                appendLE16(&cd, UInt16(extra.count))
+                appendLE16(&cd, 0)
+                appendLE16(&cd, 0)
+                appendLE16(&cd, 0)
+                appendLE32(&cd, 0)
+                appendLE32(&cd, rec.useZip64 ? 0xffffffff : UInt32(rec.entryOffset))
+                try outFH.write(contentsOf: cd)
+                try outFH.write(contentsOf: rec.nameData)
+                if !extra.isEmpty { try outFH.write(contentsOf: extra) }
+                cdSize += UInt64(cd.count + rec.nameData.count + extra.count)
+            }
+            offset += cdSize
+
+            let needZip64Eocd = central.count >= 0xffff || cdStart >= 0xffffffff || cdSize >= 0xffffffff
+            if needZip64Eocd {
+                let z64Off = offset
+                var z64 = Data(capacity: 56)
+                appendLE32(&z64, 0x06064b50)
+                appendLE64(&z64, 44)
+                appendLE16(&z64, 45)
+                appendLE16(&z64, 45)
+                appendLE32(&z64, 0)
+                appendLE32(&z64, 0)
+                appendLE64(&z64, UInt64(central.count))
+                appendLE64(&z64, UInt64(central.count))
+                appendLE64(&z64, cdSize)
+                appendLE64(&z64, cdStart)
+                try outFH.write(contentsOf: z64)
+                offset += UInt64(z64.count)
+
+                var loc = Data(capacity: 20)
+                appendLE32(&loc, 0x07064b50)
+                appendLE32(&loc, 0)
+                appendLE64(&loc, z64Off)
+                appendLE32(&loc, 1)
+                try outFH.write(contentsOf: loc)
+                offset += UInt64(loc.count)
+            }
+
+            var eocd = Data(capacity: 22)
+            appendLE32(&eocd, 0x06054b50)
+            appendLE16(&eocd, 0)
+            appendLE16(&eocd, 0)
+            appendLE16(&eocd, needZip64Eocd ? 0xffff : UInt16(central.count))
+            appendLE16(&eocd, needZip64Eocd ? 0xffff : UInt16(central.count))
+            appendLE32(&eocd, needZip64Eocd ? 0xffffffff : UInt32(cdSize))
+            appendLE32(&eocd, needZip64Eocd ? 0xffffffff : UInt32(cdStart))
+            appendLE16(&eocd, 0)
+            try outFH.write(contentsOf: eocd)
+            offset += UInt64(eocd.count)
+
+            try outFH.close()
+            if fm.fileExists(atPath: outputURL.path) {
+                _ = try fm.replaceItemAt(outputURL, withItemAt: tmpZip, backupItemName: nil, options: [])
+            } else {
+                try fm.moveItem(at: tmpZip, to: outputURL)
+            }
+            return ["saved": true, "path": outputURL.path, "bytes": Int64(offset)] as [String: Any]
+        } catch {
+            try? outFH.close()
+            try? fm.removeItem(at: tmpZip)
+            throw error
+        }
     }
 
     func mkdir(dirId: String, relPath: String) throws {
@@ -233,20 +995,29 @@ final class DesktopFileRegistry {
     func getStorageStats() -> [String: Any] {
         let info = getStorageInfo()
         let root = activeStorageURL()
-        var totalBytes = 0
-        var jsonBytes = 0
-        var audioBytes = 0
+        var totalBytes: Int64 = 0
+        var jsonBytes: Int64 = 0
+        var audioBytes: Int64 = 0
         var audioCount = 0
-        var mediaBytes = 0
+        var mediaBytes: Int64 = 0
         var mediaCount = 0
-        var backupBytes = 0
+        var logicalMediaBytes: Int64 = 0
+        var uniqueMediaBytes: Int64 = 0
+        var sidecarBytes: Int64 = 0
+        var sidecarCount = 0
+        var backupBytes: Int64 = 0
         var backupCount = 0
-        var otherBytes = 0
-        var shows: [String: [String: Int]] = [:]
+        var otherBytes: Int64 = 0
+        var shows: [String: [String: Int64]] = [:]
         var allPaths: [String] = []
+        var seenInodes: Set<String> = []
+        var seenMediaInodes: Set<String> = []
 
         let audioExts: Set<String> = ["mp3", "m4a", "wav", "ogg", "aac"]
         let mediaExts: Set<String> = ["mp4", "webm", "mov", "jpg", "jpeg", "png", "webp"]
+
+        let freeDiskBytes: Int64? = (try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage)
+            ?? (try? root.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity.map { Int64($0) })
 
         let backupsRoot = root.appendingPathComponent("backups", isDirectory: true)
         if let backupItems = try? fm.contentsOfDirectory(at: backupsRoot, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) {
@@ -272,8 +1043,13 @@ final class DesktopFileRegistry {
                     walk(item, relPrefix: rel)
                     continue
                 }
-                let size = vals?.fileSize ?? 0
-                totalBytes += size
+                let st = stagebookFileStat(item.path)
+                let size = st.map { Int64($0.st_size) } ?? Int64(vals?.fileSize ?? 0)
+                let inodeKey = st.map { "\($0.st_dev):\($0.st_ino)" } ?? rel
+                if !seenInodes.contains(inodeKey) {
+                    seenInodes.insert(inodeKey)
+                    totalBytes += size
+                }
                 if rel == "backups" || rel.hasPrefix("backups/") {
                     backupBytes += size
                     continue
@@ -294,11 +1070,19 @@ final class DesktopFileRegistry {
                     }
                 }
                 let ext = item.pathExtension.lowercased()
-                if ext == "json" {
+                if name.hasSuffix(".stagebook.js") {
+                    sidecarBytes += size
+                    sidecarCount += 1
+                } else if ext == "json" {
                     jsonBytes += size
                 } else if audioExts.contains(ext) {
                     audioBytes += size
                     audioCount += 1
+                    logicalMediaBytes += size
+                    if !seenMediaInodes.contains(inodeKey) {
+                        seenMediaInodes.insert(inodeKey)
+                        uniqueMediaBytes += size
+                    }
                     if let sid = showId {
                         var entry = shows[sid] ?? ["bytes": 0, "files": 0, "mediaBytes": 0]
                         entry["mediaBytes"] = (entry["mediaBytes"] ?? 0) + size
@@ -307,6 +1091,11 @@ final class DesktopFileRegistry {
                 } else if mediaExts.contains(ext) {
                     mediaBytes += size
                     mediaCount += 1
+                    logicalMediaBytes += size
+                    if !seenMediaInodes.contains(inodeKey) {
+                        seenMediaInodes.insert(inodeKey)
+                        uniqueMediaBytes += size
+                    }
                     if let sid = showId {
                         var entry = shows[sid] ?? ["bytes": 0, "files": 0, "mediaBytes": 0]
                         entry["mediaBytes"] = (entry["mediaBytes"] ?? 0) + size
@@ -319,7 +1108,9 @@ final class DesktopFileRegistry {
         }
 
         walk(root, relPrefix: "")
-        return [
+        let savedByDedup = max(Int64(0), logicalMediaBytes - uniqueMediaBytes)
+        var out: [String: Any] = [
+            "engine": "native-cas-streaming",
             "path": info["path"] as? String ?? root.path,
             "defaultPath": info["defaultPath"] as? String ?? defaultStorageURL().path,
             "isDefault": info["isDefault"] as? Bool ?? true,
@@ -329,11 +1120,94 @@ final class DesktopFileRegistry {
             "audioCount": audioCount,
             "mediaBytes": mediaBytes,
             "mediaCount": mediaCount,
+            "logicalMediaBytes": logicalMediaBytes,
+            "uniqueMediaBytes": uniqueMediaBytes,
+            "savedByDedupBytes": savedByDedup,
+            "sidecarBytes": sidecarBytes,
+            "sidecarCount": sidecarCount,
             "backupBytes": backupBytes,
             "backupCount": backupCount,
             "otherBytes": otherBytes,
             "shows": shows,
             "allPaths": allPaths
+        ]
+        if let free = freeDiskBytes {
+            out["freeDiskBytes"] = free
+        }
+        return out
+    }
+
+    func deduplicateStorage() -> [String: Any] {
+        let root = activeStorageURL()
+        let showsRoot = root.appendingPathComponent("shows", isDirectory: true)
+        let vaultRoot = root.appendingPathComponent(".stagebook-vault/sha256", isDirectory: true)
+        let mediaExts: Set<String> = ["mp3", "m4a", "wav", "ogg", "aac", "mp4", "webm", "mov", "jpg", "jpeg", "png", "webp"]
+        var deduplicatedFiles = 0
+        var removedSidecars = 0
+        var prunedVaultFiles = 0
+        var freedBytes: Int64 = 0
+
+        func walkShows(_ dir: URL) {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) else { return }
+            for item in items {
+                let name = item.lastPathComponent
+                if name.hasPrefix(".") { continue }
+                let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if vals?.isSymbolicLink == true { continue }
+                if vals?.isDirectory == true {
+                    walkShows(item)
+                    continue
+                }
+                if name.hasSuffix(".stagebook.js") {
+                    let sz = stagebookFileStat(item.path).map { Int64($0.st_size) } ?? 0
+                    if (try? fm.removeItem(at: item)) != nil {
+                        removedSidecars += 1
+                        freedBytes += sz
+                    }
+                    continue
+                }
+                let ext = item.pathExtension.lowercased()
+                guard mediaExts.contains(ext), let st = stagebookFileStat(item.path), (st.st_mode & S_IFMT) == S_IFREG else { continue }
+                guard let sha = try? stagebookSHA256File(item) else { continue }
+                let vaultURL = vaultURLForHash(rootURL: root, sha256: sha, ext: ext)
+                try? fm.createDirectory(at: vaultURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if !fm.fileExists(atPath: vaultURL.path) {
+                    try? stagebookLinkOrCopyAtomic(from: item, to: vaultURL)
+                } else if let vst = stagebookFileStat(vaultURL.path), (vst.st_ino != st.st_ino || vst.st_dev != st.st_dev) {
+                    if (try? stagebookLinkOrCopyAtomic(from: vaultURL, to: item)) != nil {
+                        deduplicatedFiles += 1
+                        freedBytes += Int64(st.st_size)
+                    }
+                }
+            }
+        }
+        walkShows(showsRoot)
+
+        func walkVault(_ dir: URL) {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) else { return }
+            for item in items {
+                if item.lastPathComponent.hasPrefix(".") { continue }
+                let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if vals?.isSymbolicLink == true { continue }
+                if vals?.isDirectory == true {
+                    walkVault(item)
+                    continue
+                }
+                if let st = stagebookFileStat(item.path), st.st_nlink <= 1 {
+                    if (try? fm.removeItem(at: item)) != nil {
+                        prunedVaultFiles += 1
+                        freedBytes += Int64(st.st_size)
+                    }
+                }
+            }
+        }
+        walkVault(vaultRoot)
+
+        return [
+            "deduplicatedFiles": deduplicatedFiles,
+            "removedSidecars": removedSidecars,
+            "prunedVaultFiles": prunedVaultFiles,
+            "freedBytes": freedBytes
         ] as [String: Any]
     }
 
@@ -419,18 +1293,202 @@ final class DesktopFileRegistry {
     }
 }
 
-// MARK: - Custom Offline Scheme Handler (stagebook://app/Stagebook.html)
+// MARK: - Custom Offline Scheme Handler (stagebook://app/... & stagebook://asset/<dirId>/<relPath>)
 
 final class StagebookSchemeHandler: NSObject, WKURLSchemeHandler {
     private let resourceRoot: URL
+    private let registry: DesktopFileRegistry
+    private let ioQueue = DispatchQueue(label: "io.stagebook.scheme-io", qos: .userInitiated, attributes: .concurrent)
+    private let lock = NSLock()
+    private var cancelledTasks: Set<ObjectIdentifier> = []
 
-    init(resourceRoot: URL) {
+    init(resourceRoot: URL, registry: DesktopFileRegistry) {
         self.resourceRoot = resourceRoot.resolvingSymlinksInPath().standardizedFileURL
+        self.registry = registry
+    }
+
+    private func isCancelled(_ task: WKURLSchemeTask) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelledTasks.contains(ObjectIdentifier(task))
+    }
+
+    private func mimeType(for ext: String) -> String {
+        switch ext.lowercased() {
+        case "html", "htm": return "text/html; charset=utf-8"
+        case "js": return "application/javascript; charset=utf-8"
+        case "css": return "text/css; charset=utf-8"
+        case "json": return "application/json; charset=utf-8"
+        case "svg": return "image/svg+xml"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "webp": return "image/webp"
+        case "mp3": return "audio/mpeg"
+        case "m4a": return "audio/mp4"
+        case "wav": return "audio/wav"
+        case "ogg": return "audio/ogg"
+        case "aac": return "audio/aac"
+        case "mp4": return "video/mp4"
+        case "webm": return "video/webm"
+        case "mov": return "video/quicktime"
+        default: return "application/octet-stream"
+        }
+    }
+
+    private func respondNotFound(_ task: WKURLSchemeTask, url: URL) {
+        DispatchQueue.main.async {
+            if self.isCancelled(task) { return }
+            let resp = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain; charset=utf-8"])!
+            task.didReceive(resp)
+            task.didReceive(Data("Not found".utf8))
+            task.didFinish()
+        }
+    }
+
+    private func parseByteRange(_ header: String, total: Int64) -> (start: Int64, end: Int64)? {
+        let trimmed = header.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("bytes=") else { return nil }
+        let spec = String(trimmed.dropFirst(6)).split(separator: ",").first.map(String.init) ?? ""
+        let parts = spec.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let startStr = String(parts[0]).trimmingCharacters(in: .whitespaces)
+        let endStr = String(parts[1]).trimmingCharacters(in: .whitespaces)
+        if startStr.isEmpty {
+            guard let suffix = Int64(endStr), suffix > 0 else { return nil }
+            let start = max(Int64(0), total - suffix)
+            return (start, total - 1)
+        }
+        guard let start = Int64(startStr), start >= 0, start < total else { return nil }
+        if endStr.isEmpty {
+            return (start, total - 1)
+        }
+        guard let reqEnd = Int64(endStr), reqEnd >= start else { return nil }
+        return (start, min(reqEnd, total - 1))
+    }
+
+    private func serveAsset(url: URL, request: URLRequest, task: WKURLSchemeTask) {
+        let rawPath = url.path
+        let allParts = rawPath.split(separator: "/", omittingEmptySubsequences: true)
+        let rawParts: ArraySlice<Substring> = (allParts.first == "__stagebook_asset__") ? allParts.dropFirst() : allParts[...]
+        guard rawParts.count >= 2 else {
+            respondNotFound(task, url: url)
+            return
+        }
+        let dirIdRaw = rawParts[rawParts.startIndex]
+        let dirId = String(dirIdRaw).removingPercentEncoding ?? String(dirIdRaw)
+        let relSegments = rawParts.dropFirst().map { String($0).removingPercentEncoding ?? String($0) }
+        let relPath = relSegments.joined(separator: "/")
+
+        ioQueue.async { [weak self] in
+            guard let self = self else { return }
+            if self.isCancelled(task) { return }
+            guard let fileURL = try? self.registry.resolveSafeURL(dirId: dirId, relPath: relPath),
+                  let st = stagebookFileStat(fileURL.path),
+                  (st.st_mode & S_IFMT) == S_IFREG else {
+                self.respondNotFound(task, url: url)
+                return
+            }
+            let total = Int64(st.st_size)
+            let mime = self.mimeType(for: fileURL.pathExtension)
+            let rangeHeader = request.value(forHTTPHeaderField: "Range")
+            var statusCode = 200
+            var start: Int64 = 0
+            var end: Int64 = max(Int64(0), total - 1)
+            var headers: [String: String] = [
+                "Content-Type": mime,
+                "Accept-Ranges": "bytes",
+                "Cache-Control": "no-cache"
+            ]
+
+            if let rangeHeader = rangeHeader, total > 0 {
+                if let parsed = self.parseByteRange(rangeHeader, total: total) {
+                    statusCode = 206
+                    start = parsed.start
+                    end = parsed.end
+                    headers["Content-Range"] = "bytes \(start)-\(end)/\(total)"
+                    headers["Content-Length"] = String(end - start + 1)
+                } else {
+                    DispatchQueue.main.async {
+                        if self.isCancelled(task) { return }
+                        let resp = HTTPURLResponse(url: url, statusCode: 416, httpVersion: "HTTP/1.1", headerFields: ["Content-Range": "bytes */\(total)"])!
+                        task.didReceive(resp)
+                        task.didFinish()
+                    }
+                    return
+                }
+            } else {
+                headers["Content-Length"] = String(total)
+            }
+
+            let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: "HTTP/1.1", headerFields: headers)!
+            let sendHeaderSem = DispatchSemaphore(value: 0)
+            var aborted = false
+            DispatchQueue.main.async {
+                if self.isCancelled(task) {
+                    aborted = true
+                } else {
+                    task.didReceive(response)
+                }
+                sendHeaderSem.signal()
+            }
+            sendHeaderSem.wait()
+            if aborted { return }
+
+            if total == 0 {
+                DispatchQueue.main.async {
+                    if !self.isCancelled(task) { task.didFinish() }
+                }
+                return
+            }
+
+            guard let fh = try? FileHandle(forReadingFrom: fileURL) else {
+                DispatchQueue.main.async {
+                    if !self.isCancelled(task) {
+                        task.didFailWithError(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotOpenFile))
+                    }
+                }
+                return
+            }
+            defer { try? fh.close() }
+            do {
+                try fh.seek(toOffset: UInt64(start))
+                var remaining = end - start + 1
+                let chunkSize = 512 * 1024
+                while remaining > 0 {
+                    if self.isCancelled(task) { return }
+                    let toRead = Int(min(Int64(chunkSize), remaining))
+                    guard let chunk = try fh.read(upToCount: toRead), !chunk.isEmpty else { break }
+                    remaining -= Int64(chunk.count)
+                    let chunkSem = DispatchSemaphore(value: 0)
+                    DispatchQueue.main.async {
+                        if self.isCancelled(task) {
+                            aborted = true
+                        } else {
+                            task.didReceive(chunk)
+                        }
+                        chunkSem.signal()
+                    }
+                    chunkSem.wait()
+                    if aborted { return }
+                }
+                DispatchQueue.main.async {
+                    if !self.isCancelled(task) { task.didFinish() }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    if !self.isCancelled(task) { task.didFailWithError(error) }
+                }
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url else {
             urlSchemeTask.didFailWithError(NSError(domain: NSURLErrorDomain, code: NSURLErrorBadURL))
+            return
+        }
+        if url.host == "asset" || url.path.hasPrefix("/__stagebook_asset__/") {
+            serveAsset(url: url, request: urlSchemeTask.request, task: urlSchemeTask)
             return
         }
         var rel = url.path
@@ -445,17 +1503,7 @@ final class StagebookSchemeHandler: NSObject, WKURLSchemeHandler {
             urlSchemeTask.didFinish()
             return
         }
-        let mime: String
-        switch fileURL.pathExtension.lowercased() {
-        case "html", "htm": mime = "text/html; charset=utf-8"
-        case "js": mime = "application/javascript; charset=utf-8"
-        case "css": mime = "text/css; charset=utf-8"
-        case "json": mime = "application/json; charset=utf-8"
-        case "svg": mime = "image/svg+xml"
-        case "png": mime = "image/png"
-        case "mp3": mime = "audio/mpeg"
-        default: mime = "application/octet-stream"
-        }
+        let mime = mimeType(for: fileURL.pathExtension)
         let response = HTTPURLResponse(
             url: url,
             statusCode: 200,
@@ -471,7 +1519,12 @@ final class StagebookSchemeHandler: NSObject, WKURLSchemeHandler {
         urlSchemeTask.didFinish()
     }
 
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
+        let id = ObjectIdentifier(urlSchemeTask)
+        lock.lock()
+        cancelledTasks.insert(id)
+        lock.unlock()
+    }
 }
 
 // MARK: - Native LAN Rehearsal Room Server (Network.framework HTTP + Range + SSE)
@@ -1598,6 +2651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     private let smokeTestMode = CommandLine.arguments.contains("--smoke-test")
     private let smokeStorageDir: URL?
     private let registry: DesktopFileRegistry
+    private let storageQueue = DispatchQueue(label: "io.stagebook.storage-io", qos: .userInitiated)
     private lazy var lanServer: MacLanRoomServer = {
         let resourceRoot = Bundle.main.resourceURL ?? Bundle.main.bundleURL
         let srv = MacLanRoomServer(registry: registry, resourceRoot: resourceRoot, appVersion: appVersion)
@@ -1734,7 +2788,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
 
         let resourceRoot = Bundle.main.resourceURL ?? Bundle.main.bundleURL
-        config.setURLSchemeHandler(StagebookSchemeHandler(resourceRoot: resourceRoot), forURLScheme: "stagebook")
+        config.setURLSchemeHandler(StagebookSchemeHandler(resourceRoot: resourceRoot, registry: registry), forURLScheme: "stagebook")
 
         let controller = WKUserContentController()
         controller.addScriptMessageHandler(self, contentWorld: .page, name: "stagebookDesktop")
@@ -1800,17 +2854,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
           window.StagebookDesktop = Object.freeze({
             platform: 'macos-native',
             version: '\(escapedVersion)',
+            assetUrlBase: 'stagebook://app/__stagebook_asset__/',
             pickDirectory: () => invoke('pickDirectory'),
             openDirectoryByPath: (path) => invoke('openDirectoryByPath', { path }),
             openZipFile: () => invoke('openZipFile'),
+            openZipAsDirectory: () => invoke('openZipAsDirectory'),
+            extractZipByPath: (path) => invoke('extractZipByPath', { path }),
+            releaseTempDirectory: (dirId) => invoke('releaseTempDirectory', { dirId }),
             listDirectory: (dirId, relPath) => invoke('listDirectory', { dirId, relPath: relPath || '' }),
             statPath: (dirId, relPath) => invoke('statPath', { dirId, relPath: relPath || '' }),
+            statFileSize: (dirId, relPath) => invoke('statFileSize', { dirId, relPath: relPath || '' }),
             readFile: (dirId, relPath) => invoke('readFile', { dirId, relPath }),
             writeFile: (dirId, relPath, base64) => invoke('writeFile', { dirId, relPath, base64 }),
+            readTextBatch: (dirId, relPaths) => invoke('readTextBatch', { dirId, relPaths: relPaths || [] }),
+            writeTextBatch: (dirId, entries) => invoke('writeTextBatch', { dirId, entries: entries || [] }),
+            beginFileWrite: (dirId, relPath, options) => invoke('beginFileWrite', { dirId, relPath, options: options || {} }),
+            appendFileChunk: (uploadId, base64Chunk) => invoke('appendFileChunk', { uploadId, base64Chunk }),
+            commitFileWrite: (uploadId) => invoke('commitFileWrite', { uploadId }),
+            abortFileWrite: (uploadId) => invoke('abortFileWrite', { uploadId }),
+            copyAssetBetweenDirs: (srcDirId, srcRel, dstDirId, dstRel, options) => invoke('copyAssetBetweenDirs', { srcDirId, srcRel, dstDirId, dstRel, options: options || {} }),
+            exportNativeZip: (spec) => invoke('exportNativeZip', spec || {}),
             mkdir: (dirId, relPath) => invoke('mkdir', { dirId, relPath }),
             deletePath: (dirId, relPath) => invoke('deletePath', { dirId, relPath }),
             getStorageInfo: () => invoke('getStorageInfo'),
             getStorageStats: () => invoke('getStorageStats'),
+            deduplicateStorage: () => invoke('deduplicateStorage'),
             pruneBackups: (keepCount) => invoke('pruneBackups', { keepCount }),
             changeStorageLocation: () => invoke('changeStorageLocation'),
             resetStorageLocation: () => invoke('resetStorageLocation'),
@@ -2019,11 +3087,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { return }
         if isDir.boolValue {
             emitToWeb(["type": "open-recent", "path": url.path])
-        } else if url.pathExtension.lowercased() == "zip", let data = try? Data(contentsOf: url) {
+        } else if url.pathExtension.lowercased() == "zip" {
             emitToWeb([
-                "type": "open-zip-payload",
-                "name": url.lastPathComponent,
-                "base64": data.base64EncodedString()
+                "type": "open-zip-path",
+                "path": url.path
             ])
         }
     }
@@ -2121,6 +3188,224 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
                 }
             }
 
+        case "openZipAsDirectory":
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            panel.allowedContentTypes = [UTType.zip]
+            panel.beginSheetModal(for: window) { [weak self] result in
+                guard let self = self else { return }
+                if result == .OK, let url = panel.url {
+                    self.storageQueue.async {
+                        do {
+                            let res = try self.registry.extractZipFileToTempDir(url)
+                            DispatchQueue.main.async { replyHandler(res, nil) }
+                        } catch {
+                            DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) }
+                        }
+                    }
+                } else {
+                    replyHandler(NSNull(), nil)
+                }
+            }
+
+        case "extractZipByPath":
+            guard let zipPath = payload["path"] as? String else {
+                replyHandler(nil, "Missing ZIP path")
+                return
+            }
+            storageQueue.async { [weak self] in
+                guard let self = self else { return }
+                do {
+                    let res = try self.registry.extractZipFileToTempDir(URL(fileURLWithPath: zipPath))
+                    DispatchQueue.main.async { replyHandler(res, nil) }
+                } catch {
+                    DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) }
+                }
+            }
+
+        case "releaseTempDirectory":
+            guard let dirId = payload["dirId"] as? String else {
+                replyHandler(false, nil)
+                return
+            }
+            replyHandler(registry.releaseTempDirectory(dirId: dirId), nil)
+
+        case "statFileSize":
+            guard let dirId = payload["dirId"] as? String,
+                  let relPath = payload["relPath"] as? String else {
+                replyHandler(nil, "Missing dirId or relPath")
+                return
+            }
+            do {
+                if let sz = try registry.statFileSize(dirId: dirId, relPath: relPath) {
+                    replyHandler(sz, nil)
+                } else {
+                    replyHandler(NSNull(), nil)
+                }
+            } catch {
+                replyHandler(nil, error.localizedDescription)
+            }
+
+        case "readTextBatch":
+            guard let dirId = payload["dirId"] as? String,
+                  let relPaths = payload["relPaths"] as? [String] else {
+                replyHandler(nil, "Missing readTextBatch parameters")
+                return
+            }
+            storageQueue.async { [weak self] in
+                guard let self = self else { return }
+                do {
+                    let res = try self.registry.readTextBatch(dirId: dirId, relPaths: relPaths)
+                    DispatchQueue.main.async { replyHandler(res, nil) }
+                } catch {
+                    DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) }
+                }
+            }
+
+        case "writeTextBatch":
+            guard let dirId = payload["dirId"] as? String,
+                  let entries = payload["entries"] as? [[String: Any]] else {
+                replyHandler(nil, "Missing writeTextBatch parameters")
+                return
+            }
+            storageQueue.async { [weak self] in
+                guard let self = self else { return }
+                do {
+                    let res = try self.registry.writeTextBatch(dirId: dirId, entries: entries)
+                    DispatchQueue.main.async { replyHandler(res, nil) }
+                } catch {
+                    DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) }
+                }
+            }
+
+        case "beginFileWrite":
+            guard let dirId = payload["dirId"] as? String,
+                  let relPath = payload["relPath"] as? String else {
+                replyHandler(nil, "Missing beginFileWrite parameters")
+                return
+            }
+            let opts = payload["options"] as? [String: Any] ?? [:]
+            let dedup = opts["deduplicate"] as? Bool ?? false
+            storageQueue.async { [weak self] in
+                guard let self = self else { return }
+                do {
+                    let res = try self.registry.beginFileWrite(dirId: dirId, relPath: relPath, deduplicate: dedup)
+                    DispatchQueue.main.async { replyHandler(res, nil) }
+                } catch {
+                    DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) }
+                }
+            }
+
+        case "appendFileChunk":
+            guard let uploadId = payload["uploadId"] as? String,
+                  let base64Chunk = payload["base64Chunk"] as? String else {
+                replyHandler(nil, "Missing appendFileChunk parameters")
+                return
+            }
+            storageQueue.async { [weak self] in
+                guard let self = self else { return }
+                do {
+                    let res = try self.registry.appendFileChunk(uploadId: uploadId, base64Chunk: base64Chunk)
+                    DispatchQueue.main.async { replyHandler(res, nil) }
+                } catch {
+                    DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) }
+                }
+            }
+
+        case "commitFileWrite":
+            guard let uploadId = payload["uploadId"] as? String else {
+                replyHandler(nil, "Missing uploadId")
+                return
+            }
+            storageQueue.async { [weak self] in
+                guard let self = self else { return }
+                do {
+                    let res = try self.registry.commitFileWrite(uploadId: uploadId)
+                    DispatchQueue.main.async { replyHandler(res, nil) }
+                } catch {
+                    DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) }
+                }
+            }
+
+        case "abortFileWrite":
+            guard let uploadId = payload["uploadId"] as? String else {
+                replyHandler(false, nil)
+                return
+            }
+            storageQueue.async { [weak self] in
+                guard let self = self else { return }
+                let ok = self.registry.abortFileWrite(uploadId: uploadId)
+                DispatchQueue.main.async { replyHandler(ok, nil) }
+            }
+
+        case "copyAssetBetweenDirs":
+            guard let srcDirId = payload["srcDirId"] as? String,
+                  let srcRel = payload["srcRel"] as? String,
+                  let dstDirId = payload["dstDirId"] as? String,
+                  let dstRel = payload["dstRel"] as? String else {
+                replyHandler(nil, "Missing copyAssetBetweenDirs parameters")
+                return
+            }
+            let opts = payload["options"] as? [String: Any] ?? [:]
+            let dedup = (opts["deduplicate"] as? Bool) ?? true
+            storageQueue.async { [weak self] in
+                guard let self = self else { return }
+                do {
+                    let res = try self.registry.copyAssetBetweenDirs(srcDirId: srcDirId, srcRel: srcRel, dstDirId: dstDirId, dstRel: dstRel, deduplicate: dedup)
+                    DispatchQueue.main.async { replyHandler(res, nil) }
+                } catch {
+                    DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) }
+                }
+            }
+
+        case "exportNativeZip":
+            let suggestedName = (payload["suggestedName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Stagebook.zip"
+            if smokeTestMode, let smokeOut = payload["smokeOutputPath"] as? String {
+                let smokeTmpPrefix = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+                let outURL = URL(fileURLWithPath: smokeOut).resolvingSymlinksInPath().standardizedFileURL
+                guard outURL.path.hasPrefix(smokeTmpPrefix) else {
+                    replyHandler(nil, "Invalid smoke output path")
+                    return
+                }
+                storageQueue.async { [weak self] in
+                    guard let self = self else { return }
+                    do {
+                        let res = try self.registry.writeNativeZip(to: outURL, spec: payload)
+                        DispatchQueue.main.async { replyHandler(res, nil) }
+                    } catch {
+                        DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) }
+                    }
+                }
+                return
+            }
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = suggestedName.isEmpty ? "Stagebook.zip" : suggestedName
+            panel.canCreateDirectories = true
+            panel.beginSheetModal(for: window) { [weak self] result in
+                guard let self = self else { return }
+                if result == .OK, let url = panel.url {
+                    self.storageQueue.async {
+                        do {
+                            let res = try self.registry.writeNativeZip(to: url, spec: payload)
+                            DispatchQueue.main.async { replyHandler(res, nil) }
+                        } catch {
+                            DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) }
+                        }
+                    }
+                } else {
+                    replyHandler(["saved": false, "cancelled": true], nil)
+                }
+            }
+
+        case "deduplicateStorage":
+            storageQueue.async { [weak self] in
+                guard let self = self else { return }
+                let res = self.registry.deduplicateStorage()
+                DispatchQueue.main.async { replyHandler(res, nil) }
+            }
+
         case "listDirectory":
             guard let dirId = payload["dirId"] as? String else {
                 replyHandler(nil, "Missing dirId")
@@ -2204,7 +3489,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             replyHandler(registry.getStorageInfo(), nil)
 
         case "getStorageStats":
-            replyHandler(registry.getStorageStats(), nil)
+            storageQueue.async { [weak self] in
+                guard let self = self else { return }
+                let res = self.registry.getStorageStats()
+                DispatchQueue.main.async { replyHandler(res, nil) }
+            }
 
         case "pruneBackups":
             let keepCount = (payload["keepCount"] as? NSNumber)?.intValue ?? 3
@@ -2593,6 +3882,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         const gitStat = await d.gitSyncStatus();
         const updCheck = await d.checkForUpdates();
         if (!updCheck?.smokeSkipped) throw new Error('Expected update check to skip network in smoke-test');
+        // Test Storage Architecture v2: chunked CAS dedup writes, stagebook://asset/ Range 206 streaming,
+        // batch UTF-8 I/O, optimizer sidecar cleanup, and native streaming ZIP round-trip!
+        const chunkPayload = new Uint8Array(128 * 1024);
+        for (let i = 0; i < chunkPayload.length; i++) chunkPayload[i] = i & 0xff;
+        const c1 = await b.writeBlobChunked(storageInfo.dirId, 'shows/cas-smoke/songs/s1/assets/a.mp3', chunkPayload, { deduplicate: true });
+        const c2 = await b.writeBlobChunked(storageInfo.dirId, 'shows/cas-smoke/songs/s2/assets/b.mp3', chunkPayload, { deduplicate: true });
+        if (!c1?.ok || !c2?.ok || !c2?.deduplicated) throw new Error('Expected CAS deduplication on second identical asset');
+        const streamResp = await fetch(d.assetUrlBase + encodeURIComponent(storageInfo.dirId) + '/shows/cas-smoke/songs/s1/assets/a.mp3', { headers: { Range: 'bytes=10-19' } });
+        if (streamResp.status !== 206) throw new Error('Expected 206 from stagebook://asset/, got ' + streamResp.status);
+        const streamBytes = new Uint8Array(await streamResp.arrayBuffer());
+        if (streamBytes.length !== 10 || streamBytes[0] !== 10 || streamBytes[9] !== 19) throw new Error('stagebook://asset/ range slice mismatch');
+        await d.writeTextBatch(storageInfo.dirId, [{ relPath: 'shows/cas-smoke/batch.json', text: '{"batch":true}' }]);
+        const batchBack = await d.readTextBatch(storageInfo.dirId, ['shows/cas-smoke/batch.json']);
+        if (batchBack?.files?.['shows/cas-smoke/batch.json'] !== '{"batch":true}') throw new Error('Batch text round-trip mismatch');
+        await d.writeFile(storageInfo.dirId, 'shows/cas-smoke/songs/s1/assets/a.mp3.stagebook.js', btoa('old-sidecar'));
+        const optRes = await d.deduplicateStorage();
+        if (optRes.removedSidecars < 1) throw new Error('Optimizer did not remove legacy sidecar');
+        const v2Stats = await d.getStorageStats();
+        if (v2Stats.engine !== 'native-cas-streaming' || v2Stats.savedByDedupBytes < chunkPayload.length) throw new Error('Expected CAS dedup savings in stats');
+        const smokeZipPath = tmpPath + '/smoke-native.zip';
+        const zipExp = await d.exportNativeZip({
+          suggestedName: 'smoke-native.zip',
+          smokeOutputPath: smokeZipPath,
+          textEntries: [{ arcPath: 'hello.json', text: '{"zip":"native-ok"}' }],
+          diskEntries: [{ arcPath: 'media/a.mp3', dirId: storageInfo.dirId, relPath: 'shows/cas-smoke/songs/s1/assets/a.mp3' }]
+        });
+        if (!zipExp?.saved) throw new Error('Native streaming ZIP export failed');
+        const zipExt = await d.extractZipByPath(smokeZipPath);
+        const zipRead = await d.readTextBatch(zipExt.dirId, ['hello.json']);
+        if (zipRead?.files?.['hello.json'] !== '{"zip":"native-ok"}') throw new Error('Native ZIP round-trip text mismatch');
+        const zipMediaSize = await d.statFileSize(zipExt.dirId, 'media/a.mp3');
+        if (zipMediaSize !== chunkPayload.length) throw new Error('Native ZIP round-trip media size mismatch');
+        await d.releaseTempDirectory(zipExt.dirId);
         return {
           ok: true,
           platform: d.platform,
@@ -2608,13 +3930,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
           lanRoomVerified: infoJson.ok === true && rangeSlice === '0123',
           gitAvailable: Boolean(gitStat?.gitAvailable),
           updaterBridgeReady: Boolean(window.StagebookUpdater && updCheck.smokeSkipped),
+          storageV2Verified: Boolean(c2.deduplicated && streamResp.status === 206 && optRes.removedSidecars >= 1 && v2Stats.savedByDedupBytes >= chunkPayload.length && zipMediaSize === chunkPayload.length),
           origin: location.origin
         };
         } catch (err) {
           return { ok: false, error: String(err && err.message || err), stack: String(err && err.stack || '') };
         }
         """
-        webView.callAsyncJavaScript(script, arguments: ["dirId": dirId], in: nil, in: .page) { [weak self] result in
+        webView.callAsyncJavaScript(script, arguments: ["dirId": dirId, "tmpPath": tmpDir.path], in: nil, in: .page) { [weak self] result in
             try? FileManager.default.removeItem(at: tmpDir)
             if let storageDir = self?.smokeStorageDir {
                 try? FileManager.default.removeItem(at: storageDir)

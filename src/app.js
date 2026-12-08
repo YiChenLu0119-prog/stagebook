@@ -74,16 +74,37 @@ function setInterfaceLanguage(language){
  toast(tr('界面语言已切换'));
 }
 $('#interfaceLanguage').addEventListener('change',event=>setInterfaceLanguage(event.target.value));
+function fastClone(v){return typeof structuredClone==='function'?structuredClone(v):C.clone(v);}
+function cloneLibraryForUndo(source,full=false){
+ if(!source||!Array.isArray(source.shows))return C.clone(source);
+ if(full)return fastClone(source);
+ return {
+  version:source.version,
+  ...(source.workspace?{workspace:{...source.workspace}}:{}),
+  shows:source.shows.map(s=>{
+   if(s.id!==showId)return s;
+   const copy={...s};
+   if(s.stage)copy.stage=fastClone(s.stage);
+   if(s.actors)copy.actors=fastClone(s.actors);
+   if(s.props)copy.props=fastClone(s.props);
+   if(s.rehearsalList)copy.rehearsalList=fastClone(s.rehearsalList);
+   if(s.handoff)copy.handoff=fastClone(s.handoff);
+   if(Array.isArray(s.versions))copy.versions=[...s.versions];
+   if(Array.isArray(s.songs))copy.songs=s.songs.map(q=>q.id===songId?fastClone(q):q);
+   return copy;
+  })
+ };
+}
 function fileSnapshot(){return{resources:new Map(resources),pending:new Map(pendingAssets),root:rootDir,snapshots:new Map(diskSnapshots),parent:typeof appRootDir==='undefined'?null:appRootDir};}
-function snapshot(){history.push(C.clone(lib));historyFiles.push(fileSnapshot());if(history.length>45){history.shift();historyFiles.shift();}future=[];futureFiles=[];$$('[data-action=undo]').forEach(b=>b.disabled=false);$$('[data-action=redo]').forEach(b=>b.disabled=true);}
-function mutate(fn,render=true){snapshot();fn();changed();if(render)renderAll();}
+function snapshot(full=false){history.push(cloneLibraryForUndo(lib,full));historyFiles.push(fileSnapshot());if(history.length>45){history.shift();historyFiles.shift();}future=[];futureFiles=[];$$('[data-action=undo]').forEach(b=>b.disabled=false);$$('[data-action=redo]').forEach(b=>b.disabled=true);}
+function mutate(fn,render=true,full=false){snapshot(full);fn();changed();if(render)renderAll();}
 function changed(){editVersion++;dirty=true;$('#saveState').textContent=tr('未保存');$('#saveState').classList.add('dirty');$$('[data-action=save]').forEach(b=>{b.textContent=tr('保存 ·');b.title=tr('有未保存修改');});clearTimeout(changed.timer);changed.timer=setTimeout(saveDraft,650);if(typeof StagebookStorage!=='undefined')StagebookStorage.scheduleAutoSave?.();renderHandoff();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();}
 function clean(){dirty=false;$('#saveState').textContent=rootDir?tr('已保存到文件夹'):tr('已下载演出包');$('#saveState').classList.remove('dirty');$$('[data-action=save]').forEach(b=>{b.textContent=tr('保存');b.title=rootDir?tr('保存到 ')+rootDir.name:tr('下载演出包');});saveDraft();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();}
 function undo(redo=false){
  const geometryContext=['stage','wall','backstage','anchor'].includes(inspect.type)?{...inspect}:null;const routeContext=inspect.type==='move'?{id:inspect.id,node:selectedRouteNode&&{...selectedRouteNode}}:null;closeContextMenu(false);selectedRouteNode=null;lyricEditId=null;pause();const src=redo?future:history,dst=redo?history:future,srcFiles=redo?futureFiles:historyFiles,dstFiles=redo?historyFiles:futureFiles;if(!src.length)return;
  const oldTime=current,oldSong=showId+'/'+songId;
  const oldKey=showId+'/'+songId+'/'+(song()?.audio?.file||''),assetKey=song()?.audio?keyPath()+song().audio.file:null,oldAsset=assetKey&&(pendingAssets.get(assetKey)||resources.get(assetKey));
- dst.push(C.clone(lib));dstFiles.push(fileSnapshot());lib=src.pop();const files=srcFiles.pop();if(files){resources=files.resources;pendingAssets=files.pending;if(rootDir!==files.root)diskSnapshots=files.snapshots;rootDir=files.root;if(typeof appRootDir!=='undefined')appRootDir=files.parent;}
+ dst.push(cloneLibraryForUndo(lib,true));dstFiles.push(fileSnapshot());lib=src.pop();const files=srcFiles.pop();if(files){resources=files.resources;pendingAssets=files.pending;if(rootDir!==files.root)diskSnapshots=files.snapshots;rootDir=files.root;if(typeof appRootDir!=='undefined')appRootDir=files.parent;}
  repairSelection();if(geometryContext){inspect=geometryContext;if(!target())inspect={type:'song',id:songId};selected=[];}if(routeContext&&oldSong===showId+'/'+songId){const cue=song().cues.find(c=>c.moves.some(m=>m.id===routeContext.id)),move=cue?.moves.find(m=>m.id===routeContext.id);if(move){selectedCue=cue.id;selected=[move.entityId];inspect={type:'move',id:move.id};tool='select';stagePhase='end';if(routeContext.node){const index=Math.min(routeContext.node.index,move.points.length-1),key=routeContext.node.key;selectedRouteNode={...routeContext.node,index,key:key==='point'||C.point(move.points[index][key])?key:'point'};}}}if(oldSong===showId+'/'+songId)positionMusicCursor(oldTime);changed();renderAll();const newAssetKey=song()?.audio?keyPath()+song().audio.file:null,newAsset=newAssetKey&&(pendingAssets.get(newAssetKey)||resources.get(newAssetKey));if(oldKey!==showId+'/'+songId+'/'+(song()?.audio?.file||'')||oldAsset!==newAsset||audioState==='loading'||audioImportBusy)loadAudio().then(()=>renderAll());
 }
 
@@ -578,7 +599,7 @@ async function deleteProductionEntity(s,en){
    for(const note of q.annotations)note.entityIds=(note.entityIds||[]).filter(entityId=>entityId!==id);
    for(const lyric of q.lyrics)if(lyric.speakerIds)lyric.speakerIds=lyric.speakerIds.filter(speakerId=>speakerId!==id);
   }
- },false);
+ },false,true);
  selected=[];selectedRouteNode=null;
  if(focusActor===id)focusActor=song().castIds[0]||'';
  inspect={type:'song',id:songId};
@@ -680,7 +701,7 @@ case 'team-sync':if(typeof StagebookTeam!=='undefined')await StagebookTeam.teamS
  case 'add-actor':addEntity(false);break;
  case 'add-prop':addEntity(true);break;
  case 'add-song':nameDialog(tr('添加曲目'),tr('曲目名称'),async name=>{const n=C.newSong(name);mutate(()=>s.songs.push(n),false);await switchSong(n.id);},'填歌曲或场次名，例如「开场合唱」。');break;
- case 'duplicate-song':{const n=C.clone(q);n.id=C.id('song');n.title+=tr(' · 副本');const assets=new Map(),prefix=`shows/${s.id}/songs/${q.id}/`;for(const ref of songMediaReferences(s,q)){const file=await resourceFile(ref.key);if(file)assets.set(`shows/${s.id}/songs/${n.id}/`+ref.key.slice(prefix.length),file);}mutate(()=>{for(const [key,file]of assets)pendingAssets.set(key,file);s.songs.splice(s.songs.indexOf(q)+1,0,n);},false);await switchSong(n.id);break;}
+ case 'duplicate-song':{const n=C.clone(q);n.id=C.id('song');n.title+=tr(' · 副本');const assets=new Map(),prefix=`shows/${s.id}/songs/${q.id}/`;for(const ref of songMediaReferences(s,q)){const existingHandle=!pendingAssets.has(ref.key)?resources.get(ref.key):null;if(existingHandle?.desktopDirId&&existingHandle?.desktopRelPath){assets.set(`shows/${s.id}/songs/${n.id}/`+ref.key.slice(prefix.length),existingHandle);}else{const file=await resourceFile(ref.key);if(file)assets.set(`shows/${s.id}/songs/${n.id}/`+ref.key.slice(prefix.length),file);}}mutate(()=>{for(const [key,file]of assets)pendingAssets.set(key,file);s.songs.splice(s.songs.indexOf(q)+1,0,n);},false);await switchSong(n.id);break;}
  case 'delete-song':if(s.songs.length===1){toast(tr('每场演出至少保留一个曲目。'));break;}if(await confirmAction(tr('删除此曲目及其走台？可通过撤销恢复。'))){mutate(()=>s.songs=s.songs.filter(x=>x.id!==q.id),false);await switchSong(s.songs[0].id);}break;
  case 'delete-show':if(lib.shows.length===1){toast(tr('演出库至少保留一场演出。'));break;}if(await confirmAction(tr('删除这场演出？可通过撤销恢复。'))){mutate(()=>lib.shows=lib.shows.filter(x=>x.id!==s.id),false);await switchShow(lib.shows[0].id);}break;
  case 'delete-entity':await deleteProductionEntity(s,t);break;

@@ -18,7 +18,14 @@ async function hydrateStepMedia(){
  const identity=showId+'/'+songId;
  for(const cue of song()?.cues||[])for(const a of cue.attachments||[]){
   const node=$$('[data-media-thumbnail]').find(n=>n.dataset.mediaThumbnail===a.id);if(!node)continue;
-  try{const file=await resourceFile(keyPath()+a.file);if(!file||identity!==showId+'/'+songId||!node.isConnected)continue;const cached=stepMediaURLs.get(a.id);let url=cached?.file===file?cached.url:null;
+  try{
+   const key=keyPath()+a.file;
+   const direct=typeof StagebookDesktopBridge!=='undefined'?StagebookDesktopBridge.directAssetURL?.(key):null;
+   if(direct){
+    node.innerHTML=a.type==='image'?`<img src="${esc(direct)}" alt="" loading="lazy">`:'▶';
+    continue;
+   }
+   const file=await resourceFile(key);if(!file||identity!==showId+'/'+songId||!node.isConnected)continue;const cached=stepMediaURLs.get(a.id);let url=cached?.file===file?cached.url:null;
    if(!url){if(cached)URL.revokeObjectURL(cached.url);url=URL.createObjectURL(new Blob([file],{type:a.mimeType}));stepMediaURLs.set(a.id,{file,url});}
    node.innerHTML=a.type==='image'?`<img src="${esc(url)}" alt="" loading="lazy">`:'▶';
   }catch{}
@@ -26,9 +33,15 @@ async function hydrateStepMedia(){
 }
 async function previewStepMedia(cueId,id){
  const cue=song().cues.find(c=>c.id===cueId),a=cue?.attachments?.find(a=>a.id===id);if(!a)return;
- const file=await resourceFile(keyPath()+a.file);if(!file){toast(tr('附件文件缺失，请重新导入完整演出包。'));return;}
- pause();const url=URL.createObjectURL(new Blob([file],{type:a.mimeType}));modal(a.name,`<div class="media-preview">${a.type==='video'?`<video src="${esc(url)}" controls playsinline preload="metadata"></video>`:`<img src="${esc(url)}" alt="${esc(a.name)}">`}</div>`);
- const closed=()=>{URL.revokeObjectURL(url);$('#dialog').removeEventListener('close',closed);};$('#dialog').addEventListener('close',closed);
+ const key=keyPath()+a.file;
+ const direct=typeof StagebookDesktopBridge!=='undefined'?StagebookDesktopBridge.directAssetURL?.(key):null;
+ let url=direct,revoke=false;
+ if(!url){
+  const file=await resourceFile(key);if(!file){toast(tr('附件文件缺失，请重新导入完整演出包。'));return;}
+  url=URL.createObjectURL(new Blob([file],{type:a.mimeType}));revoke=true;
+ }
+ pause();modal(a.name,`<div class="media-preview">${a.type==='video'?`<video src="${esc(url)}" controls playsinline preload="metadata"></video>`:`<img src="${esc(url)}" alt="${esc(a.name)}">`}</div>`);
+ if(revoke){const closed=()=>{URL.revokeObjectURL(url);$('#dialog').removeEventListener('close',closed);};$('#dialog').addEventListener('close',closed);}
 }
 function mediaCodec(highResolution=false){
  if(typeof MediaRecorder==='undefined')return null;

@@ -116,9 +116,16 @@ async function loadAudio(){
  releaseAudio();audio=new Audio();audioError='';audioState=identity?.audio?'loading':'none';updateTransport();
  if(!identity?.audio){audioReady=Promise.resolve(false);return false;}
  const operation=(async()=>{
-  try{const key=keyPath()+identity.audio.file,remoteUrl=typeof StagebookTeam!=='undefined'?StagebookTeam.remoteAssetURL?.(key):null,file=remoteUrl?null:await resourceFile(key);if(generation!==audioLoadGeneration||identity!==song())return false;
-   const url=remoteUrl||(file?URL.createObjectURL(mp3PlaybackFile(file)):embeddedAudioSource(key));if(!url){audioState='missing';audioError=tr('这首曲目的音乐尚未连接，请选择原 MP3 或导入完整演出包。');updateTransport();return false;}
-   if(file)audioURL=url;const player=audio,probe=mediaProbe(player,url);audioPendingLoad=probe;probe.start();const result=await probe.promise;
+  try{const key=keyPath()+identity.audio.file,remoteUrl=typeof StagebookTeam!=='undefined'?StagebookTeam.remoteAssetURL?.(key):null,directDesktopUrl=!remoteUrl&&typeof StagebookDesktopBridge!=='undefined'?StagebookDesktopBridge.directAssetURL?.(key):null,file=(remoteUrl||directDesktopUrl)?null:await resourceFile(key);if(generation!==audioLoadGeneration||identity!==song())return false;
+   const url=remoteUrl||directDesktopUrl||(file?URL.createObjectURL(mp3PlaybackFile(file)):embeddedAudioSource(key));if(!url){audioState='missing';audioError=tr('这首曲目的音乐尚未连接，请选择原 MP3 或导入完整演出包。');updateTransport();return false;}
+   if(file)audioURL=url;const player=audio,probe=mediaProbe(player,url);audioPendingLoad=probe;probe.start();let result=await probe.promise;
+   if(!result.ok&&!result.cancelled&&directDesktopUrl&&generation===audioLoadGeneration&&identity===song()){
+    const fallbackFile=await resourceFile(key);
+    if(fallbackFile&&generation===audioLoadGeneration&&identity===song()){
+     const blobUrl=URL.createObjectURL(mp3PlaybackFile(fallbackFile));audioURL=blobUrl;
+     const retry=mediaProbe(player,blobUrl);audioPendingLoad=retry;retry.start();result=await retry.promise;
+    }
+   }
    if(generation!==audioLoadGeneration||identity!==song()||result.cancelled)return false;audioPendingLoad=null;
    if(!result.ok){audioState='error';audioError=result.error;player.removeAttribute('src');player.load();updateTransport();return false;}
    audioDuration=result.duration;audioState='ready';bindActiveAudio(player,generation);try{player.currentTime=Math.min(current,audioDuration);}catch{}updateTransport();renderBottom();return true;
