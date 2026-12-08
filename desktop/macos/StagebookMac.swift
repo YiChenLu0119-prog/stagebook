@@ -1394,6 +1394,202 @@ final class MacGitSyncService {
     }
 }
 
+// MARK: - Native GitHub Releases Update Service
+
+final class MacUpdateService: NSObject, URLSessionDownloadDelegate {
+    private let latestAPI = URL(string: "https://api.github.com/repos/YiChenLu0119-prog/stagebook/releases/latest")!
+    private let listAPI = URL(string: "https://api.github.com/repos/YiChenLu0119-prog/stagebook/releases?per_page=1")!
+    private let lock = NSLock()
+    private var approvedFiles = Set<String>()
+    private var activeCompletion: (([String: Any]?, String?) -> Void)?
+    private var activeFilename: String = "Stagebook-update.dmg"
+    private var activeSession: URLSession?
+    private var lastProgressSent: CFAbsoluteTime = 0
+    var onProgress: (([String: Any]) -> Void)?
+
+    func isAllowedGitHubURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
+        return host == "github.com" || host == "api.github.com" || host.hasSuffix(".githubusercontent.com")
+    }
+
+    func checkLatestRelease(appVersion: String, smokeSkipped: Bool, completion: @escaping ([String: Any]) -> Void) {
+        if smokeSkipped {
+            completion(["ok": false, "offline": true, "smokeSkipped": true])
+            return
+        }
+        fetchReleaseJSON(url: latestAPI, appVersion: appVersion) { [weak self] obj, status in
+            if let obj = obj {
+                completion(self?.formatRelease(obj) ?? ["ok": false, "error": "Parse failed"])
+                return
+            }
+            if status == 404, let self = self {
+                self.fetchReleaseJSON(url: self.listAPI, appVersion: appVersion) { listObj, _ in
+                    if let arr = listObj as? [[String: Any]], let first = arr.first(where: { ($0["draft"] as? Bool) != true }) {
+                        completion(self.formatRelease(first))
+                    } else {
+                        completion(["ok": false, "offline": false, "error": "No release published"])
+                    }
+                }
+                return
+            }
+            completion(["ok": false, "offline": status == 0, "error": status == 0 ? "Offline" : "HTTP \(status)"])
+        }
+    }
+
+    private func fetchReleaseJSON(url: URL, appVersion: String, completion: @escaping (Any?, Int) -> Void) {
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.0)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("Stagebook/\(appVersion) (macOS)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if err != nil || data == nil || code < 200 || code >= 300 {
+                DispatchQueue.main.async { completion(nil, code) }
+                return
+            }
+            let obj = try? JSONSerialization.jsonObject(with: data!, options: [])
+            DispatchQueue.main.async { completion(obj, code) }
+        }.resume()
+    }
+
+    private func formatRelease(_ raw: Any) -> [String: Any] {
+        guard let dict = raw as? [String: Any] else { return ["ok": false, "error": "Invalid JSON"] }
+        let rawAssets = dict["assets"] as? [[String: Any]] ?? []
+        var assets: [[String: Any]] = []
+        for a in rawAssets {
+            guard let name = a["name"] as? String,
+                  let dl = a["browser_download_url"] as? String,
+                  let dlURL = URL(string: dl), isAllowedGitHubURL(dlURL) else { continue }
+            assets.append([
+                "name": name,
+                "url": dl,
+                "size": (a["size"] as? NSNumber)?.int64Value ?? 0
+            ])
+        }
+        return [
+            "ok": true,
+            "tag": dict["tag_name"] as? String ?? "",
+            "name": dict["name"] as? String ?? "",
+            "body": dict["body"] as? String ?? "",
+            "htmlUrl": dict["html_url"] as? String ?? "",
+            "publishedAt": dict["published_at"] as? String ?? "",
+            "assets": assets
+        ]
+    }
+
+    private func sanitizedFilename(_ raw: String) -> String {
+        let base = URL(fileURLWithPath: raw).lastPathComponent
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return base.isEmpty ? "Stagebook-update.dmg" : base
+    }
+
+    func downloadReleaseAsset(urlString: String, filename: String, appVersion: String, completion: @escaping ([String: Any]?, String?) -> Void) {
+        guard let url = URL(string: urlString), isAllowedGitHubURL(url) else {
+            completion(nil, "Only HTTPS GitHub release downloads are allowed.")
+            return
+        }
+        lock.lock()
+        if activeCompletion != nil {
+            lock.unlock()
+            completion(nil, "A download is already in progress.")
+            return
+        }
+        activeCompletion = completion
+        activeFilename = sanitizedFilename(filename)
+        lastProgressSent = 0
+        lock.unlock()
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 600
+        let session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        lock.lock()
+        activeSession = session
+        lock.unlock()
+
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        req.setValue("Stagebook/\(appVersion) (macOS)", forHTTPHeaderField: "User-Agent")
+        session.downloadTask(with: req).resume()
+    }
+
+    func isApprovedDownload(_ path: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return approvedFiles.contains(path)
+    }
+
+    private func finishDownload(_ result: [String: Any]?, _ error: String?) {
+        lock.lock()
+        let cb = activeCompletion
+        let sess = activeSession
+        activeCompletion = nil
+        activeSession = nil
+        lock.unlock()
+        sess?.finishTasksAndInvalidate()
+        DispatchQueue.main.async {
+            cb?(result, error)
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        let now = CFAbsoluteTimeGetCurrent()
+        lock.lock()
+        let shouldEmit = (now - lastProgressSent) >= 0.14 || (totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite)
+        if shouldEmit { lastProgressSent = now }
+        lock.unlock()
+        guard shouldEmit else { return }
+        let pct = totalBytesExpectedToWrite > 0 ? Int((Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)) * 100.0) : 0
+        let payload: [String: Any] = [
+            "type": "update-download-progress",
+            "received": totalBytesWritten,
+            "total": max(0, totalBytesExpectedToWrite),
+            "percent": min(100, max(0, pct))
+        ]
+        DispatchQueue.main.async { [weak self] in
+            self?.onProgress?(payload)
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        let fm = FileManager.default
+        let downloadsDir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+        try? fm.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
+
+        lock.lock()
+        let desiredName = activeFilename
+        lock.unlock()
+
+        let baseURL = downloadsDir.appendingPathComponent(desiredName)
+        let stem = baseURL.deletingPathExtension().lastPathComponent
+        let ext = baseURL.pathExtension
+        var destURL = baseURL
+        var idx = 1
+        while fm.fileExists(atPath: destURL.path) {
+            let candidate = ext.isEmpty ? "\(stem) (\(idx))" : "\(stem) (\(idx)).\(ext)"
+            destURL = downloadsDir.appendingPathComponent(candidate)
+            idx += 1
+        }
+        do {
+            try fm.moveItem(at: location, to: destURL)
+            let bytes = (try? fm.attributesOfItem(atPath: destURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+            lock.lock()
+            approvedFiles.insert(destURL.path)
+            lock.unlock()
+            finishDownload(["ok": true, "path": destURL.path, "filename": destURL.lastPathComponent, "bytes": bytes], nil)
+        } catch {
+            finishDownload(nil, error.localizedDescription)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let err = error {
+            finishDownload(nil, err.localizedDescription)
+        }
+    }
+}
+
 // MARK: - Main Application Delegate
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply, WKDownloadDelegate {
@@ -1411,6 +1607,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         return srv
     }()
     private let gitSync = MacGitSyncService()
+    private lazy var updateService: MacUpdateService = {
+        let svc = MacUpdateService()
+        svc.onProgress = { [weak self] progress in
+            self?.emitToWeb(progress)
+        }
+        return svc
+    }()
     private var recentMenu: NSMenu!
     private var revealMenuItem: NSMenuItem?
 
@@ -1622,6 +1825,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             gitSyncInit: (opts) => invoke('gitSyncInit', opts || {}),
             gitSyncPull: () => invoke('gitSyncPull'),
             gitSyncPush: (opts) => invoke('gitSyncPush', opts || {}),
+            checkForUpdates: () => invoke('checkForUpdates'),
+            downloadUpdate: (url, filename) => invoke('downloadUpdate', { url, filename }),
+            openDownloadedUpdate: (path) => invoke('openDownloadedUpdate', { path }),
+            revealDownloadedUpdate: (path) => invoke('revealDownloadedUpdate', { path }),
+            openExternalUrl: (url) => invoke('openExternalUrl', { url }),
             saveDownload: (filename, base64, mimeType) => invoke('saveDownload', { filename, base64, mimeType: mimeType || 'application/octet-stream' }),
             revealDirectory: (dirId) => invoke('revealDirectory', { dirId }),
             recordRecent: (dirId, label) => invoke('recordRecent', { dirId, label: label || '' }),
@@ -1647,6 +1855,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         mainMenu.addItem(appItem)
         let appMenu = NSMenu(title: "Stagebook")
         appMenu.addItem(withTitle: "About Stagebook", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(makeCommandItem("Check for Updates…", command: "check-updates", key: ""))
         appMenu.addItem(.separator())
         appMenu.addItem(makeCommandItem("Appearance…", command: "appearance", key: ","))
         appMenu.addItem(.separator())
@@ -2090,6 +2299,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
                 replyHandler(res, err)
             }
 
+        case "checkForUpdates":
+            updateService.checkLatestRelease(appVersion: appVersion, smokeSkipped: smokeTestMode) { res in
+                replyHandler(res, nil)
+            }
+
+        case "downloadUpdate":
+            guard let urlStr = payload["url"] as? String,
+                  let filename = payload["filename"] as? String else {
+                replyHandler(nil, "Missing update download parameters")
+                return
+            }
+            updateService.downloadReleaseAsset(urlString: urlStr, filename: filename, appVersion: appVersion) { res, err in
+                replyHandler(res, err)
+            }
+
+        case "openDownloadedUpdate":
+            if let path = payload["path"] as? String, updateService.isApprovedDownload(path) {
+                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                replyHandler(true, nil)
+            } else {
+                replyHandler(false, nil)
+            }
+
+        case "revealDownloadedUpdate":
+            if let path = payload["path"] as? String, updateService.isApprovedDownload(path) {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                replyHandler(true, nil)
+            } else {
+                replyHandler(false, nil)
+            }
+
+        case "openExternalUrl":
+            if let urlStr = payload["url"] as? String, let url = URL(string: urlStr), updateService.isAllowedGitHubURL(url) {
+                NSWorkspace.shared.open(url)
+                replyHandler(true, nil)
+            } else {
+                replyHandler(false, nil)
+            }
+
         case "saveDownload":
             guard let filename = payload["filename"] as? String,
                   let base64 = payload["base64"] as? String,
@@ -2343,6 +2591,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         const lanStopped = await d.lanStopRoom();
         if (lanStopped?.running) throw new Error('Native LAN room did not stop');
         const gitStat = await d.gitSyncStatus();
+        const updCheck = await d.checkForUpdates();
+        if (!updCheck?.smokeSkipped) throw new Error('Expected update check to skip network in smoke-test');
         return {
           ok: true,
           platform: d.platform,
@@ -2357,6 +2607,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
           dirtyAfterOpen,
           lanRoomVerified: infoJson.ok === true && rangeSlice === '0123',
           gitAvailable: Boolean(gitStat?.gitAvailable),
+          updaterBridgeReady: Boolean(window.StagebookUpdater && updCheck.smokeSkipped),
           origin: location.origin
         };
         } catch (err) {

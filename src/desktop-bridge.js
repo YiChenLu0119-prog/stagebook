@@ -171,6 +171,12 @@
    case 'lan-status':
     if(typeof StagebookTeam!=='undefined')StagebookTeam.onHostStatusEvent?.(cmd.status);
     break;
+   case 'update-download-progress':
+    if(typeof StagebookUpdater!=='undefined')StagebookUpdater.onDownloadProgress?.(cmd);
+    break;
+   case 'check-updates':
+    if(typeof StagebookUpdater!=='undefined')await StagebookUpdater.checkForUpdates({manual:true});
+    break;
    case 'open-app-storage':
     if(typeof StagebookStorage!=='undefined'){
      if(dirty&&!await confirmAction(tr('当前有未保存修改，切回应用储存会替换当前工作区。继续？')))return;

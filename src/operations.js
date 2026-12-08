@@ -1,6 +1,6 @@
 /* Browser preferences and transport markers are never written to a production. */
 const operationDefaults={
- focusTitleOnNewStep:true,rememberSong:true,keepActor:true,repeatLoop:true,showLoopMarks:true,richControlTips:true
+ focusTitleOnNewStep:true,rememberSong:true,keepActor:true,repeatLoop:true,showLoopMarks:true,richControlTips:true,autoCheckUpdates:true
 };
 const operationPrefsKey='stagebook.operation-preferences';
 function loadOperationPreferences(){
@@ -24,7 +24,8 @@ function operationPreferencesDialog(){
   ['keepActor','切歌时，优先保留当前角色'],
   ['richControlTips','显示按钮操作演示'],
   ['showLoopMarks','在播放栏显示 A / B 循环按钮'],
-  ['repeatLoop','循环到 B 点后，从 A 点继续播放']
+  ['repeatLoop','循环到 B 点后，从 A 点继续播放'],
+  ['autoCheckUpdates','每次启动时自动检查新版本']
  ];
  const fields=settings.map(([key,label])=>
   '<label class="smallcheck"><input type="checkbox" data-operation-pref="'+key+'" '+(operationPrefs[key]?'checked':'')+

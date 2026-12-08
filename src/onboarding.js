@@ -25,6 +25,7 @@ const featureCommands=[
  {id:'tutorial',title:'新手教程',words:'帮助 入门 指南 学习',action:'tutorial-start',target:'#modeGuideButton'},
  {id:'transport-loop',title:'局部循环',words:'A B 精确循环 循环片段 标记区间',path:'时间轴',mode:'edit',panel:'timeline',target:'#transportLoopMarks',fallback:'#loopButton'},
  {id:'preferences',title:'操作偏好',words:'设置 个性化 快捷键 焦点 恢复 循环',target:'.app-menu [data-action="operation-preferences"]',menu:'.app-menu',action:'operation-preferences'},
+ {id:'updates',title:'检查更新',words:'新版本 升级 下载 更新 版本',target:'#checkUpdatesButton',menu:'.app-menu',action:'check-updates'},
  {id:'shortcuts',title:'快捷键与右键菜单',words:'键盘 热键 快捷 右键',target:'.shortcuts-button',fallback:'#modeGuideButton',action:'edit-shortcuts'}
 ];
 function featureSearchKey(value){

@@ -231,6 +231,7 @@ async function boot(){
  try{const saved=await dbRead('draft');if(saved?.dirty){restoring=true;modal(tr('发现未保存的恢复草稿'),ui`<div class="recovery-comparison">${recoverySummary(lib,showId,songId,tr('当前文件'))}${recoverySummary(saved.library,saved.showId,saved.songId,tr('未保存草稿'))}</div><p class="footer-note">草稿时间：${esc(new Date(saved.when).toLocaleString(StageI18n.language))}。恢复草稿不会覆盖磁盘文件。</p><div class="dialogactions"><button id="discardDraft">使用当前文件</button><button id="restoreDraft" class="gold">恢复草稿</button></div>`);$('#discardDraft').onclick=()=>{restoring=false;closeModal();saveDraft();};$('#restoreDraft').onclick=async()=>{try{lib=restoreVocalNotation(C.checkStructure(saved.library),lib);showId=saved.showId;songId=saved.songId;repairSelection();beginSongVisit();for(const ref of libraryMediaReferences(lib.shows)){const blob=await dbRead('audio:'+ref.key);if(blob)pendingAssets.set(ref.key,blob);}restoring=false;changed();closeModal();renderAll();await loadAudio();renderAll();toast(tr('草稿已恢复，请保存到新文件夹或导出演出包。'));}catch(e){toast(e.message);}};}}
  catch(e){/* Draft recovery is optional; all explicit file operations remain available. */}
  await loadAudio();updateTransport();
+ if(typeof StagebookUpdater!=='undefined')StagebookUpdater.initOnBoot();
 }
 window.addEventListener('beforeunload',e=>{if(dirty&&!globalThis.StagebookDesktop){e.preventDefault();e.returnValue='';}});
 // Fit labels and time coordinates to the actual editing surfaces after layout changes.

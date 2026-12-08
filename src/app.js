@@ -633,6 +633,7 @@ async function action(a){
  if(await singingAction(a))return;
  if(await editingAction(a))return;
  if(typeof choreoAction==='function'&&await choreoAction(a))return;
+ if(typeof StagebookUpdater!=='undefined'&&await StagebookUpdater.updaterAction(a))return;
  if(a==='timeline-follow-step'){const e=selectedEvent(),m=e?.cue.moves.find(m=>m.entityId===selected[0]);if(m)mutate(()=>{delete m.startOffset;delete m.duration;});return;}
  if(timelineAction(a))return;
  if(await audioAction(a))return;
