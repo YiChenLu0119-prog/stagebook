@@ -26,8 +26,8 @@ const displayName=e=>e?.name||e?.label||e?.id||tr('未知对象');
 const field=(label,key,value,type='text',extra='')=>`<label class="field"><span>${esc(label)}</span><input data-field="${esc(key)}" type="${type}" value="${esc(value??'')}" ${extra}></label>`;
 const notesField=(obj,key='notes')=>ui`<label class="field"><span>自由备注</span><textarea aria-label="自由备注" data-field="${key}" placeholder="动作、眼神、道具去向、排练提醒……">${esc(obj?.[key]||'')}</textarea></label>`;
 function toast(s){$('#toast').textContent=s;$('#toast').classList.remove('hidden');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('#toast').classList.add('hidden'),4200);}
-function modal(title,body){$('#dialogTitle').textContent=title;$('#dialogBody').innerHTML=body;if(!$('#dialog').open)$('#dialog').showModal();if(tutorialIndex>=0)positionTutorial();}
-function closeModal(){$('#dialog').close();}
+function modal(title,body){$('#dialog').classList.remove('faq-dialog');$('#dialogTitle').textContent=title;$('#dialogBody').innerHTML=body;if(!$('#dialog').open)$('#dialog').showModal();if(tutorialIndex>=0)positionTutorial();}
+function closeModal(){$('#dialog').classList.remove('faq-dialog');$('#dialog').close();}
 function confirmAction(message){
  pause();return new Promise(resolve=>{
   const dialog=$('#dialog');let settled=false;
@@ -54,7 +54,7 @@ function modeGuideDialog(){
   `<li><button data-action="guide-mode:${id}"><strong>${esc(tr(goal))}</strong><span>${esc(tr(mode))}</span><small>${esc(tr(step))}</small></button></li>`
  ).join('');
  modal(tr('从哪里开始'),ui`<ul class="mode-guide-list">${rows}</ul><div class="mode-guide-footer">
-  <button class="gold" data-action="tutorial-start">开始新手教程</button><button data-action="guide-import">打开演出包</button><button data-action="guide-edit-details">详细编排指南</button>
+  <button class="gold" data-action="faq">📖 常见问题（图文 FAQ）</button><button data-action="tutorial-start">开始新手教程</button><button data-action="guide-import">打开演出包</button><button data-action="guide-edit-details">详细编排指南</button>
  </div>`);
  $('#dialogBody').querySelector('button')?.focus();
 }
@@ -170,7 +170,9 @@ function renderLeft(){
  const s=show(),q=song();
  if(leftTab==='songs')leftContent.innerHTML=ui`<div class="sectionlabel">曲目 <span>${s.songs.length}</span><button class="tiny ${rehearsal?'hidden':''}" data-action="add-song">＋ 新建</button></div>`+s.songs.map((q,i)=>`<button class="songcard ${q.id===songId?'active':''}" data-song="${esc(q.id)}" title="${esc(q.title)}" aria-current="${q.id===songId?'true':'false'}"><span class="number">${String(i+1).padStart(2,'0')}</span><span class="songcard-copy"><strong class="song-title-window"><span class="song-title-text">${esc(q.title)}</span></strong><small>${q.cues.length?ui`${q.cues.length} 个步骤`:tr('待编排')}${q.audio?' · ♫':''}</small></span></button>`).join('')+ui`<button class="full muted show-settings" data-action="show-settings">演出设置</button>`;
 
- else {
+ else if(leftTab==='props'&&typeof renderPropsSidebarHTML==='function'){
+  leftContent.innerHTML=renderPropsSidebarHTML(s,q);
+ }else {
  const isActor=leftTab==='actors',list=isActor?s.actors:s.props,ids=isActor?q.castIds:q.propIds;
  leftContent.innerHTML=ui`<div class="sectionlabel">${isActor?tr('全场角色名单'):tr('全场道具')} / ${list.length}<button class="tiny ${rehearsal?'hidden':''}" data-action="add-${isActor?'actor':'prop'}">＋ 添加</button></div><p class="muted ${rehearsal?'hidden':''}" style="font-size:10px">勾选本曲目使用的对象；未勾选者只保留在名单。</p>`+list.map(e=>{
   const deleteLabel=esc(ui`从演出删除 ${e.name}`);
@@ -222,12 +224,15 @@ function renderStage(){
  for(const e of routeEvents)for(const m of e.cue.moves){if(!rehearsal&&!$('#allRoutes').checked&&!selected.includes(m.entityId))continue;const ent=entity(m.entityId);if(!ent)continue;const error=issuesCache.some(i=>i.type==='move'&&i.id===m.id&&i.level==='error');const color=error?'#bc4937':safeColor(ent.color);const dim=rehearsal?m.entityId!==focusActor:selected.length>0&&!selected.includes(m.entityId);html+=`<path d="${C.path(m.points)}" fill="none" stroke="${color}" stroke-width="${dim?.4:.7}" stroke-linejoin="miter" stroke-miterlimit="6" stroke-dasharray="1.5 1" marker-end="url(#routeArrow)" opacity="${dim?.18:.8}" data-obj="move" data-id="${esc(m.id)}" style="cursor:pointer"/>`;}
  }
  if(showGhosts&&chosen&&!playing&&!rehearsal&&tool!=='initial'&&stagePhase==='end')for(const m of chosen.cue.moves){const p=m.points[0],end=m.points.at(-1),ent=entity(m.entityId);if(!$('#allRoutes').checked&&!selected.includes(m.entityId))continue;if(ent&&C.point(p)&&Math.hypot(end.x-p.x,end.y-p.y)>.2)html+=`<g pointer-events="none" opacity="${selected.length&&!selected.includes(m.entityId)?.2:.6}"><circle cx="${p.x}" cy="${p.y}" r="${Math.max(2.6,8/visualScale)}" fill="none" stroke="${safeColor(ent.color)}" stroke-dasharray="1 1" stroke-width=".55"/></g>`;}
+ if(typeof propStageSetLayerHTML==='function')html+=propStageSetLayerHTML(q,visualScale);
  if(typeof choreoStageUnderlayHTML==='function')html+=choreoStageUnderlayHTML(q,visualScale);
- for(const ent of activeEntities().sort((a,b)=>Number(selected.includes(a.id)||rehearsal&&a.id===focusActor)-Number(selected.includes(b.id)||rehearsal&&b.id===focusActor))){
- const p=viewPosition(ent.id);if(!p)continue;const prop=s.props.some(p=>p.id===ent.id),chosenEnt=selected.includes(ent.id),highlight=rehearsal&&focusActor===ent.id,dim=rehearsal&&!highlight;const r=Math.max(3.3,11/visualScale)*(highlight?1.12:1);const label=String(ent.label||ent.name||'?');
- html+=`<g data-entity="${esc(ent.id)}" role="button" aria-label="${esc(ent.name)}" tabindex="0" transform="translate(${p.x} ${p.y})" opacity="${dim?.38:1}" class="object-control">${highlight||chosenEnt?`<circle r="${r+1.1}" fill="none" stroke="${highlight?'#9d7832':'#4a473e'}" stroke-width=".45" stroke-dasharray="${highlight?'':'1 1'}"/>`:''}${prop?`<rect x="-${r}" y="-${r}" width="${r*2}" height="${r*2}" rx=".8"`:`<circle r="${r}"`} fill="${safeColor(ent.color)}" stroke="#fffae8" stroke-width=".45" filter="url(#shadow)"/><text transform="rotate(${-rotation})" y=".15" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-size="${Math.min(r*.98,r*3.3/(label.length||1))}" font-weight="600" pointer-events="none">${esc(label)}</text></g>`;
+ const propIdSet=new Set(s.props.map(p=>p.id));
+ for(const ent of activeEntities().filter(en=>!propIdSet.has(en.id)).sort((a,b)=>Number(selected.includes(a.id)||rehearsal&&a.id===focusActor)-Number(selected.includes(b.id)||rehearsal&&b.id===focusActor))){
+ const p=viewPosition(ent.id);if(!p)continue;const chosenEnt=selected.includes(ent.id),highlight=rehearsal&&focusActor===ent.id,dim=rehearsal&&!highlight;const r=Math.max(3.3,11/visualScale)*(highlight?1.12:1);const label=String(ent.label||ent.name||'?');
+ html+=`<g data-entity="${esc(ent.id)}" role="button" aria-label="${esc(ent.name)}" tabindex="0" transform="translate(${p.x} ${p.y})" opacity="${dim?.38:1}" class="object-control">${highlight||chosenEnt?`<circle r="${r+1.1}" fill="none" stroke="${highlight?'#9d7832':'#4a473e'}" stroke-width=".45" stroke-dasharray="${highlight?'':'1 1'}"/>`:''}<circle r="${r}" fill="${safeColor(ent.color)}" stroke="#fffae8" stroke-width=".45" filter="url(#shadow)"/><text transform="rotate(${-rotation})" y=".15" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-size="${Math.min(r*.98,r*3.3/(label.length||1))}" font-weight="600" pointer-events="none">${esc(label)}</text></g>`;
  if(typeof choreoActorOverlayHTML==='function')html+=choreoActorOverlayHTML(q,ent,p,r,visualScale,dim,selected.length===1&&selected[0]===ent.id);
  }
+ if(typeof propStageHandheldLayerHTML==='function')html+=propStageHandheldLayerHTML(q,visualScale,drag);
  if(!rehearsal&&!playing&&stagePhase==='end'&&tool!=='initial'&&$('#showRoutes').checked&&inspect.type!=='move'){
   const e=selectedEvent();for(const move of e?.cue.moves||[]){if(!selected.includes(move.entityId))continue;const cr=Math.max(1.6,6.4/visualScale);for(let i=1;i<move.points.length;i++){
    const a=move.points[i-1],b=move.points[i];if(Math.hypot(b.x-a.x,b.y-a.y)<.2)continue;const mid=C.segment(a,b,.5),r=Math.max(1.5,6/visualScale);
@@ -360,8 +365,9 @@ function renderRehearsal(){
  const role=ui`<label class="field inspector-role"><span>这首曲目，我是</span><select id="focusActor">${q.castIds.map(id=>`<option value="${esc(id)}" ${id===focusActor?'selected':''}>${esc(displayName(entity(id)))}</option>`).join('')}</select></label>`;
  const near=!!next&&next.start-current<=3;
  const beatHUD=typeof rehearsalBeatHUDHTML==='function'?rehearsalBeatHUDHTML(q,focusActor,current):'';
+ const propHUD=typeof rehearsalActorPropsHTML==='function'?rehearsalActorPropsHTML(q,focusActor,current):'';
  const html=ui`<div class="inspector-rehearsal"><div class="rehearsal-card ${near?'urgent':''}"><div class="rehearsal-card-head">${en?`<span class="rehearsal-actor-dot" style="background:${safeColor(en.color)}" aria-hidden="true">${esc(en.label)}</span>`:''}<div class="eyebrow">下一次移动</div></div><div class="big" id="nextCountdown">${next?(next.start-current).toFixed(1)+tr(' 秒'):'—'}</div><div class="inspector-next-action">${esc(next?.cue.title||tr('本曲目没有后续移动'))}</div>${nextTrigger?`<div class="rehearsal-trigger-lyric">♪ “${esc(nextTrigger.text)}”</div>`:''}${moveNav}</div>
- ${beatHUD}
+ ${beatHUD}${propHUD}
  <section class="rehearsal-notes"><h3>当前行动</h3>${instructions||tr('<p class="context-tip">这一步保持站位，等待下一次行动。</p>')}${notes}${visibleLyrics}</section>
  ${role}${inspectorDisclosure('rehearsal-records',tr('排练记录'),references)}</div>`;
  paintInspector(html,'rehearsal:'+showId+'/'+songId);
@@ -453,7 +459,7 @@ function nextInitialPosition(q=song()){
  for(let row=-8;row<=8;row++)for(let col=-8;col<=8;col++){const p={x:prettyCoordinate(cx+col*gap),y:prettyCoordinate(cy+row*gap)};if(C.inside(p,boundary)&&C.allowed(p,show().stage))candidates.push(p);}
  candidates.sort((a,b)=>Math.hypot(a.x-cx,a.y-cy)-Math.hypot(b.x-cx,b.y-cy));return candidates.find(p=>used.every(q=>Math.hypot(p.x-q.x,p.y-q.y)>=gap*.9))||candidates[used.length%candidates.length]||{x:cx,y:cy};
 }
-function addEntity(isProp){nameDialog(tr(isProp?'添加道具':'添加角色'),tr(isProp?'道具名称':'剧中角色名'),name=>{const list=isProp?show().props:show().actors,en={id:C.id(isProp?'prop':'actor'),name,label:name.replace(/\s/g,'').slice(0,2),color:palette[list.length%palette.length],notes:''};mutate(()=>{const p=nextInitialPosition();list.push(en);(isProp?song().propIds:song().castIds).push(en.id);song().initial[en.id]=p;},false);leftTab=isProp?'props':'actors';inspect={type:'entity',id:en.id};selected=[en.id];renderAll();});}
+function addEntity(isProp){if(isProp&&typeof addPropDialog==='function'){addPropDialog('set');return;}nameDialog(tr(isProp?'添加道具':'添加角色'),tr(isProp?'道具名称':'剧中角色名'),name=>{const list=isProp?show().props:show().actors,en={id:C.id(isProp?'prop':'actor'),name,label:name.replace(/\s/g,'').slice(0,2),color:palette[list.length%palette.length],notes:''};mutate(()=>{const p=nextInitialPosition();list.push(en);(isProp?song().propIds:song().castIds).push(en.id);song().initial[en.id]=p;},false);leftTab=isProp?'props':'actors';inspect={type:'entity',id:en.id};selected=[en.id];renderAll();});}
 const liveEditedFields=new WeakSet();
 document.addEventListener('input',ev=>{
  const input=ev.target,key=input.dataset?.field;
@@ -490,11 +496,42 @@ document.addEventListener('click',async ev=>{
  if(el.dataset.issue!==undefined)locateIssue(+el.dataset.issue);
 });
 $('#closeDialog').onclick=closeModal;
-$('#dialog').addEventListener('close',()=>{restoring=false;});
+$('#dialog').addEventListener('close',()=>{restoring=false;$('#dialog').classList.remove('faq-dialog');});
 function svgPoint(e){const g=$('#scene');if(!g)return {x:0,y:0};const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(g.getScreenCTM().inverse());return{x:Math.round(p.x*10)/10,y:Math.round(p.y*10)/10};}
 let drag=null,lastStageTap=null;
 $('#stage').addEventListener('pointerdown',ev=>{
- if(ev.button!==0)return;pause();const item=ev.target.closest('[data-entity]'),obj=ev.target.closest('[data-obj]'),handle=ev.target.closest('[data-handle]'),corner=ev.target.closest('[data-corner]'),facingHandle=ev.target.closest('[data-facing-handle]'),choreoHit=ev.target.closest('[data-choreo-inspect]'),boundary=ev.target.closest('[data-boundary]'),geometry=ev.target.closest('[data-stage-point]'),bend=ev.target.closest('[data-bend]');
+ if(ev.button!==0)return;pause();const propResize=ev.target.closest('[data-prop-resize]'),propRotate=ev.target.closest('[data-prop-rotate]'),propBadge=ev.target.closest('[data-prop-badge]'),item=ev.target.closest('[data-entity]'),obj=ev.target.closest('[data-obj]'),handle=ev.target.closest('[data-handle]'),corner=ev.target.closest('[data-corner]'),facingHandle=ev.target.closest('[data-facing-handle]'),choreoHit=ev.target.closest('[data-choreo-inspect]'),boundary=ev.target.closest('[data-boundary]'),geometry=ev.target.closest('[data-stage-point]'),bend=ev.target.closest('[data-bend]');
+ if(propResize&&!rehearsal&&!playing){
+  const pid=propResize.dataset.propResize,en=show().props.find(p=>p.id===pid),pos=viewPosition(pid);
+  if(en&&pos&&!en.locked){
+   const ang=C.propAngle(song(),en,typeof propEditTime==='function'?propEditTime():current);
+   drag={kind:'prop-resize',id:pid,origin:svgPoint(ev),center:pos,angle:ang,started:false};
+   drag.viewBox=$('#stage').getAttribute('viewBox');$('#stage').focus({preventScroll:true});$('#stage').setPointerCapture(ev.pointerId);
+   return;
+  }
+ }
+ if(propRotate&&!rehearsal&&!playing){
+  const pid=propRotate.dataset.propRotate,en=show().props.find(p=>p.id===pid),pos=viewPosition(pid);
+  if(en&&pos&&!en.locked){
+   drag={kind:'prop-rotate',id:pid,origin:svgPoint(ev),center:pos,started:false};
+   drag.viewBox=$('#stage').getAttribute('viewBox');$('#stage').focus({preventScroll:true});$('#stage').setPointerCapture(ev.pointerId);
+   return;
+  }
+ }
+ if((propBadge||(item&&typeof isHandProp==='function'&&isHandProp(entity(item.dataset.entity))))&&!rehearsal){
+  const pid=propBadge?propBadge.dataset.propBadge:item.dataset.entity;
+  singleStepEnd=null;
+  if(ev.shiftKey)selected=selected.includes(pid)?selected.filter(x=>x!==pid):[...selected,pid];
+  else if(!selected.includes(pid))selected=[pid];
+  inspect={type:selected.length>1?'group':'entity',id:pid};
+  const svg=$('#stage'),vb=(svg.getAttribute('viewBox')||'').split(' ').map(Number);
+  const visualScale=vb.length===4&&vb[2]>0&&vb[3]>0?Math.max(.2,Math.min(svg.clientWidth/vb[2],svg.clientHeight/vb[3])):4;
+  const pt=svgPoint(ev);
+  drag={kind:'hand-prop',id:pid,origin:pt,curPos:pt,dropTarget:null,visualScale,started:false};
+  drag.viewBox=svg.getAttribute('viewBox');svg.focus({preventScroll:true});svg.setPointerCapture(ev.pointerId);
+  renderInspector();renderStage();
+  return;
+ }
  if(choreoHit&&!rehearsal){
   const [kind,cid]=choreoHit.dataset.choreoInspect.split(':');
   inspect={type:kind==='link'?'choreo-link':'choreo-fx',id:cid};
@@ -539,7 +576,7 @@ $('#stage').addEventListener('pointerdown',ev=>{
   }
   lastStageTap={key:tapKey,at:nowTap};
  }else{lastStageTap=null;}
- if(item){const id=item.dataset.entity;singleStepEnd=null;if(rehearsal){if(song().castIds.includes(id)){focusActor=id;if(typeof syncCastRoleToSinging==='function')syncCastRoleToSinging(focusActor);renderAll();}return;}if(ev.shiftKey)selected=selected.includes(id)?selected.filter(x=>x!==id):[...selected,id];else if(!selected.includes(id))selected=[id];inspect={type:selected.length>1?'group':'entity',id};syncPlaybackContext();let dragIds=[...selected];let syncedHold=false;if(!ev.altKey&&typeof choreoViewTime==='function'){const t=choreoViewTime();for(const sid of [...dragIds]){for(const partner of C.heldPartners(song(),sid,t)){if(!dragIds.includes(partner)){dragIds.push(partner);syncedHold=true;}}}}const positions={};for(const did of dragIds)positions[did]=C.clone(viewPosition(did));drag={kind:'entities',origin:svgPoint(ev),ids:dragIds,positions,syncedHold,base:C.clone(song()),started:false,readOnly:tool!=='initial'&&!selectedCue};}
+ if(item){const id=item.dataset.entity;singleStepEnd=null;if(rehearsal){if(song().castIds.includes(id)){focusActor=id;if(typeof syncCastRoleToSinging==='function')syncCastRoleToSinging(focusActor);renderAll();}return;}if(ev.shiftKey)selected=selected.includes(id)?selected.filter(x=>x!==id):[...selected,id];else if(!selected.includes(id))selected=[id];inspect={type:selected.length>1?'group':'entity',id};syncPlaybackContext();let dragIds=[...selected].filter(sid=>!show().props.some(p=>p.id===sid&&p.locked));const lockedHit=selected.length===1&&show().props.some(p=>p.id===id&&p.locked);let syncedHold=false;if(!ev.altKey&&typeof choreoViewTime==='function'){const t=choreoViewTime();for(const sid of [...dragIds]){for(const partner of C.heldPartners(song(),sid,t)){if(!dragIds.includes(partner)){dragIds.push(partner);syncedHold=true;}}}}const positions={};for(const did of dragIds)positions[did]=C.clone(viewPosition(did));drag={kind:'entities',origin:svgPoint(ev),ids:dragIds,lockedName:lockedHit?entity(id)?.name:null,positions,syncedHold,base:C.clone(song()),started:false,readOnly:tool!=='initial'&&!selectedCue};}
  else if(corner&&!rehearsal){const [moveId,rawIdx]=corner.dataset.corner.split(':'),index=+rawIdx,move=selectedEvent()?.cue.moves.find(m=>m.id===moveId);if(!move||index<=0||index>=move.points.length-1)return;inspect={type:'entity',id:move.entityId};selected=[move.entityId];drag={kind:'corner',id:move.id,index,origin:svgPoint(ev),base:C.clone(move.points),started:false};}
  else if(bend&&!rehearsal){const move=selectedEvent()?.cue.moves.find(m=>m.id===bend.dataset.bend);if(!move)return;const index=+bend.dataset.segment,origin=svgPoint(ev);let t=.5,d=Infinity;for(let i=1;i<20;i++){const q=C.segment(move.points[index-1],move.points[index],i/20),distance=Math.hypot(q.x-origin.x,q.y-origin.y);if(distance<d){d=distance;t=i/20;}}inspect={type:'entity',id:move.entityId};selected=[move.entityId];if(ev.altKey){drag={kind:'alt-corner',origin,id:move.id,index,base:C.clone(move.points),started:false};}else{drag={kind:'bend',origin,id:move.id,index,t,base:C.clone(move.points),started:false};}}
  else if(handle&&!rehearsal){selectRouteHandle(handle.dataset.handle,false);drag={kind:'handle',origin:svgPoint(ev),handle:handle.dataset.handle,started:false};}
@@ -553,9 +590,38 @@ $('#stage').addEventListener('pointerdown',ev=>{
 $('#stage').addEventListener('pointermove',ev=>{
  if(!drag)return;const p=svgPoint(ev);let dx=p.x-drag.origin.x,dy=p.y-drag.origin.y;
  if(Math.abs(dx)+Math.abs(dy)<.25&&!drag.started)return;
- if(drag.readOnly){toast(tr('此处还没有步骤，先点「＋ 添加动作」。'));drag=null;return;}
- if(!drag.started){if(drag.kind!=='box')snapshot();drag.started=true;}
- if(drag.kind==='entities'){
+ if(drag.kind==='entities'&&drag.lockedName&&!drag.ids.length){toast(ui`「${drag.lockedName}」已锁定，解锁后可移动位置。`);drag=null;return;}
+ if(drag.readOnly&&drag.kind==='entities'){toast(tr('此处还没有步骤，先点「＋ 添加动作」。'));drag=null;return;}
+ if(!drag.started){if(drag.kind!=='box'&&drag.kind!=='hand-prop')snapshot();drag.started=true;}
+ if(drag.kind==='hand-prop'){
+  drag.curPos=p;
+  drag.dropTarget=typeof findPropDropTarget==='function'?findPropDropTarget(song(),drag.id,p,typeof propEditTime==='function'?propEditTime():current,drag.visualScale):null;
+ }else if(drag.kind==='prop-resize'){
+  const en=show().props.find(x=>x.id===drag.id);
+  if(en){
+   const rad=-drag.angle*Math.PI/180,c=Math.cos(rad),sn=Math.sin(rad);
+   const rdx=p.x-drag.center.x,rdy=p.y-drag.center.y;
+   const lx=Math.abs(rdx*c-rdy*sn),ly=Math.abs(rdx*sn+rdy*c);
+   const step=snapToGrid?1:.5;
+   en.width=Math.max(4,Math.min(180,Math.round((lx*2)/step)*step));
+   en.height=Math.max(4,Math.min(180,Math.round((ly*2)/step)*step));
+   changed();
+  }
+ }else if(drag.kind==='prop-rotate'){
+  const q=song(),en=show().props.find(x=>x.id===drag.id);
+  if(en){
+   const raw=Math.atan2(p.y-drag.center.y,p.x-drag.center.x)*180/Math.PI+90;
+   const snapped=Math.round(C.normalizeAngle(raw)/15)*15;
+   const deg=Math.abs(C.normalizeAngle(raw-snapped))<6?snapped:Math.round(C.normalizeAngle(raw));
+   if(tool==='initial'||!selectedEvent()){en.angle=deg;if(q.initialFacing)q.initialFacing[en.id]=deg;}
+   else{
+    let m=selectedEvent().cue.moves.find(x=>x.entityId===en.id);
+    if(!m){const from=C.beforeCue(q,selectedEvent().cue.id,en.id);if(from){C.setDestinations(q,selectedEvent().cue.id,{[en.id]:from},linkNext);m=selectedEvent().cue.moves.find(x=>x.entityId===en.id);}}
+    if(m)m.facing=deg;else en.angle=deg;
+   }
+   changed();
+  }
+ }else if(drag.kind==='entities'){
   if(drag.syncedHold&&!choreoDragSyncHintShown){choreoDragSyncHintShown=true;toast(tr('牵手同步走路中（按住 Alt 可单独微调其中一人）。'));}
   if(snapToGrid&&drag.ids.length){const first=drag.positions[drag.ids[0]];dx=Math.round(first.x+dx)-first.x;dy=Math.round(first.y+dy)-first.y;}
   const positions={};for(const id of drag.ids){const original=drag.positions[id];if(original)positions[id]={x:Math.round((original.x+dx)*10)/10,y:Math.round((original.y+dy)*10)/10};}
@@ -577,7 +643,7 @@ $('#stage').addEventListener('pointermove',ev=>{
  renderStage();
  if(drag.kind==='box')$('#scene').insertAdjacentHTML('beforeend',`<rect x="${Math.min(p.x,drag.origin.x)}" y="${Math.min(p.y,drag.origin.y)}" width="${Math.abs(dx)}" height="${Math.abs(dy)}" fill="#9c7b3520" stroke="#9c7b35" stroke-width=".3"/>`);
 });
-$('#stage').addEventListener('pointerup',()=>{if(!drag)return;const moved=drag.started;if(moved)lastStageTap=null;drag=null;if(moved)renderAll();else{renderStage();renderInspector();renderEditorBar();if(bottomTab==='timeline')renderTimeline();if(leftTab!=='songs')renderLeft();}});
+$('#stage').addEventListener('pointerup',()=>{if(!drag)return;const prev=drag,moved=prev.started;if(moved)lastStageTap=null;drag=null;if(prev.kind==='hand-prop'&&moved&&typeof commitHandPropDrop==='function'){snapshot();commitHandPropDrop(prev.id,prev.curPos,prev.dropTarget);renderAll();return;}if(moved)renderAll();else{renderStage();renderInspector();renderEditorBar();if(bottomTab==='timeline')renderTimeline();if(leftTab!=='songs')renderLeft();}});
 $('#stage').addEventListener('pointercancel',()=>{drag=null;lastStageTap=null;renderAll();});
 for(const [id,axis,prop,min,max,invert] of [['leftSplit','x','--left',130,420,false],['rightSplit','x','--right',230,520,true],['bottomSplit','y','--bottom',160,600,true]])$('#'+id).addEventListener('pointerdown',e=>{e.preventDefault();const start=axis==='x'?e.clientX:e.clientY,initial=parseFloat(getComputedStyle(document.documentElement).getPropertyValue(prop));const move=ev=>{const delta=(axis==='x'?ev.clientX:ev.clientY)-start;document.documentElement.style.setProperty(prop,Math.max(min,Math.min(max,initial+(invert?-delta:delta)))+'px');};const up=()=>{document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);updatePlayhead();};document.addEventListener('pointermove',move);document.addEventListener('pointerup',up,{once:true});});
 
@@ -595,6 +661,14 @@ async function deleteProductionEntity(s,en){
    if(q.initialFacing){delete q.initialFacing[id];if(!Object.keys(q.initialFacing).length)delete q.initialFacing;}
    if(q.partnerLinks){q.partnerLinks=q.partnerLinks.filter(l=>l.a!==id&&l.b!==id);if(!q.partnerLinks.length)delete q.partnerLinks;}
    if(q.stageEffects){for(const f of q.stageEffects)if(Array.isArray(f.entityIds))f.entityIds=f.entityIds.filter(x=>x!==id);}
+   if(q.propEvents){
+    q.propEvents=q.propEvents.filter(ev=>ev.propId!==id&&ev.actorId!==id);
+    for(const ev of q.propEvents){
+     if(ev.fromActorId===id)delete ev.fromActorId;
+     if(ev.onPropId===id){delete ev.onPropId;if(!C.point(ev)){ev.x=0;ev.y=0;}}
+    }
+    if(!q.propEvents.length)delete q.propEvents;
+   }
    for(const cue of q.cues)cue.moves=cue.moves.filter(move=>move.entityId!==id);
    for(const note of q.annotations)note.entityIds=(note.entityIds||[]).filter(entityId=>entityId!==id);
    for(const lyric of q.lyrics)if(lyric.speakerIds)lyric.speakerIds=lyric.speakerIds.filter(speakerId=>speakerId!==id);
@@ -613,6 +687,8 @@ async function action(a){
  if(a==='feature-find'){featureFinderOpen();return;}
  if(a==='tutorial-start'){await startTutorial();return;}
  if(a==='mode-guide'){modeGuideDialog();return;}
+ if(a==='faq'){if(typeof faqDialog==='function')faqDialog();return;}
+ if(a.startsWith('faq:')){if(typeof faqDialog==='function')faqDialog(a.slice(4));return;}
  if(a==='guide-import'){openDialog();return;}
  if(a==='guide-edit-details'){await humanAction('human-tour');return;}
  if(a.startsWith('guide-mode:')){
@@ -654,6 +730,7 @@ async function action(a){
  if(await singingAction(a))return;
  if(await editingAction(a))return;
  if(typeof choreoAction==='function'&&await choreoAction(a))return;
+ if(typeof propsAction==='function'&&await propsAction(a))return;
  if(typeof StagebookUpdater!=='undefined'&&await StagebookUpdater.updaterAction(a))return;
  if(a==='timeline-follow-step'){const e=selectedEvent(),m=e?.cue.moves.find(m=>m.entityId===selected[0]);if(m)mutate(()=>{delete m.startOffset;delete m.duration;});return;}
  if(timelineAction(a))return;

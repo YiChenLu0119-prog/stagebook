@@ -182,12 +182,36 @@ function showContextMenu(title,items,x,y,data={}){
 }
 function stepMenu(){return[menuItem(tr('预览本步'),'human-preview',tr('Shift 空格')),menuItem(tr('重命名'),'edit-rename-step','F2'),menuItem(tr('复制步骤'),'edit-duplicate-step','⌘/Ctrl D'),menuItem(tr('复制到播放指针'),'edit-copy-to-playhead'),menuItem(song().mode==='timed'?tr('在当前时间添加动作'):tr('在后面加一步'),'human-next-step','N'),...(song().mode==='steps'?[menuItem(tr('前移一步'),'cue-up'),menuItem(tr('后移一步'),'cue-down')]:[]),null,menuItem(tr('删除本步'),'edit-delete-step','Delete')];}
 function rehearsalMenu(){return[menuItem(tr('播放 / 暂停'),'play',tr('空格')),menuItem(tr('上一步'),'previous','['),menuItem(tr('下一步'),'next',']'),menuItem(tr('快捷键'),'edit-shortcuts','?')];}
-function actorMenu(){const m=editedMove();return[menuItem(tr('编辑本步动作'),'edit-actor-details'),menuItem(tr('调整移动时间'),'edit-timing','',!m),menuItem(tr('编辑路径节点'),'edit-path','E',!m),menuItem(tr('复制站位'),'human-copy','⌘/Ctrl C'),menuItem(tr('粘贴站位'),'human-paste','⌘/Ctrl V',!formationClipboard),...(selected.length>1?[menuItem(tr('排成横排'),'human-align-horizontal'),menuItem(tr('排成竖排'),'human-align-vertical')]:[]),null,menuItem(tr('删除本步行动'),'edit-delete-movement','Delete',!selectedEvent()||tool==='initial')];}
+function actorMenu(){
+ if(selected.length===1&&typeof isPropEntity==='function'&&isPropEntity(selected[0])){
+  const en=entity(selected[0]),m=editedMove();
+  if(C.propKind(en)==='hand'){
+   return [
+    menuItem(tr('放到当前舞台位置'),'prop-place-stage:'+en.id),
+    menuItem(tr('收起 / 退到后台'),'prop-hide-now:'+en.id),
+    menuItem(tr('切换为大道具'),'prop-kind-set:'+en.id),
+    null,
+    menuItem(tr('从演出删除对象'),'delete-entity')
+   ];
+  }
+  return [
+   menuItem(en.locked?tr('解锁大道具'):tr('锁定大道具位置'),'prop-lock:'+en.id),
+   menuItem(tr('顺时针旋转 90°'),'prop-rot:'+en.id+':90'),
+   menuItem(tr('切换为随身道具'),'prop-kind-hand:'+en.id),
+   null,
+   menuItem(tr('编辑本步动作'),'edit-actor-details'),
+   menuItem(tr('编辑路径节点'),'edit-path','E',!m),
+   menuItem(tr('复制站位'),'human-copy','⌘/Ctrl C'),
+   menuItem(tr('删除本步行动'),'edit-delete-movement','Delete',!selectedEvent()||tool==='initial')
+  ];
+ }
+ const m=editedMove();return[menuItem(tr('编辑本步动作'),'edit-actor-details'),menuItem(tr('调整移动时间'),'edit-timing','',!m),menuItem(tr('编辑路径节点'),'edit-path','E',!m),menuItem(tr('复制站位'),'human-copy','⌘/Ctrl C'),menuItem(tr('粘贴站位'),'human-paste','⌘/Ctrl V',!formationClipboard),...(selected.length>1?[menuItem(tr('排成横排'),'human-align-horizontal'),menuItem(tr('排成竖排'),'human-align-vertical')]:[]),null,menuItem(tr('删除本步行动'),'edit-delete-movement','Delete',!selectedEvent()||tool==='initial')];
+}
 function routeMenu(){const n=routeNode(),m=editedMove(),canDelete=n&&(n.key!=='point'||n.index>0&&n.index<m.points.length-1);return[menuItem(tr('添加锐角拐点'),'edit-insert-corner-here'),menuItem(tr('添加经过点'),'edit-insert-node-here'),menuItem(tr('编辑路径节点'),'edit-path','E'),...(n?[menuItem(n.key==='point'?tr('删除此经过点'):tr('清除弯度控制点'),'edit-delete-node','Delete',!canDelete)]:[]),menuItem(tr('改为直走'),'human-straight'),menuItem(tr('改为折线'),'human-polyline'),menuItem(tr('改为绕弯'),'human-curve'),menuItem(tr('调整移动时间'),'edit-timing'),null,menuItem(tr('删除本步这次行动'),'edit-delete-movement')];}
 function nearestRoutePoint(move,p){let result={moveId:move.id,segment:1,t:.5,point:p},best=Infinity;for(let index=1;index<move.points.length;index++)for(let j=1;j<40;j++){const t=j/40,q=C.segment(move.points[index-1],move.points[index],t),d=Math.hypot(q.x-p.x,q.y-p.y);if(d<best){best=d;result={moveId:move.id,segment:index,t,point:q};}}return result;}
 function selectMoveForContext(moveId){const cue=song().cues.find(c=>c.moves.some(m=>m.id===moveId));if(!cue)return null;pause();selectedCue=cue.id;tool='select';stagePhase='end';const m=cue.moves.find(m=>m.id===moveId);selected=[m.entityId];inspect={type:'move',id:m.id};selectedRouteNode=null;renderAll();return m;}
 function openEditingContext(ev){
- if(isTypingTarget(ev.target)||$('#dialog').open)return;const target=ev.target,card=target.closest?.('[data-human-step]'),bar=target.closest?.('[data-timeline-bar]'),handle=target.closest?.('[data-handle]'),route=target.closest?.('[data-bend],[data-obj="move"]'),actor=target.closest?.('#stage [data-entity]'),nodeRow=target.closest?.('.route-node-row'),stage=target.closest?.('#stage'),lane=target.closest?.('#bottomContent [data-seek]');
+ if(isTypingTarget(ev.target)||$('#dialog').open)return;const target=ev.target,card=target.closest?.('[data-human-step]'),bar=target.closest?.('[data-timeline-bar]'),handle=target.closest?.('[data-handle]'),route=target.closest?.('[data-bend],[data-obj="move"]'),actor=target.closest?.('#stage [data-entity]')||target.closest?.('#stage [data-prop-badge]'),nodeRow=target.closest?.('.route-node-row'),stage=target.closest?.('#stage'),lane=target.closest?.('#bottomContent [data-seek]');
  if(rehearsal){if(!(card||bar||stage||lane))return;ev.preventDefault();showContextMenu(tr('排练'),rehearsalMenu(),ev.clientX,ev.clientY);return;}
  if(card){ev.preventDefault();chooseStep(card.dataset.humanStep,'end',false,true);showContextMenu(tr('当前步骤'),stepMenu(),ev.clientX,ev.clientY);return;}
  if(bar){ev.preventDefault();const found=findTimelineSelection(bar);if(!found)return;chooseStep(found.e.cue.id,'end',false,!found.move);if(found.move){selected=[found.move.entityId];inspect={type:'entity',id:found.move.entityId};renderAll();}showContextMenu(found.move?tr('演员行动'):tr('当前步骤'),found.move?actorMenu():stepMenu(),ev.clientX,ev.clientY);return;}

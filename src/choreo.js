@@ -711,11 +711,12 @@ function choreoActorLaneClips(q,entityId,pixelsPerSecond,moveSpans=[]){
   const hasIds=Array.isArray(f.entityIds)&&f.entityIds.length>0;
   return hasIds?f.entityIds.includes(entityId):isCast;
  });
- if(!links.length&&!fxs.length)return {html:'',minHeight:0};
  const songEnd=Math.max(time(),current+2);
  const minVisualSec=30/Math.max(1,pixelsPerSecond);
  const pad=4/Math.max(1,pixelsPerSecond);
- const items=[];
+ const propItems=isCast&&typeof propActorLaneItems==='function'?propActorLaneItems(q,entityId,pixelsPerSecond,songEnd,minVisualSec):[];
+ if(!links.length&&!fxs.length&&!propItems.length)return {html:'',minHeight:0};
+ const items=[...propItems];
  for(const l of links){
   const end=l.end!=null?l.end:songEnd;
   items.push({kind:'link',obj:l,start:l.start,end:Math.max(l.start+minVisualSec,end)});
@@ -738,7 +739,9 @@ function choreoActorLaneClips(q,entityId,pixelsPerSecond,moveSpans=[]){
  let bars='';
  for(const it of items){
   const top=4+it.row*rowH;
-  if(it.kind==='link'){
+  if(it.kind==='prop'&&typeof propTimelineClipHTML==='function'){
+   bars+=propTimelineClipHTML(it,top,pixelsPerSecond,entityId);
+  }else if(it.kind==='link'){
    const l=it.obj,end=l.end!=null?l.end:songEnd,dur=Math.max(.4,end-l.start);
    const active=inspect.type==='choreo-link'&&inspect.id===l.id;
    const cls=l.type==='hug'?'choreo-hug':l.type==='spin'?'choreo-spin':'choreo-hold';

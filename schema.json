@@ -80,6 +80,40 @@
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
+        "propKind": {
+          "enum": [
+            "set",
+            "hand"
+          ]
+        },
+        "shape": {
+          "enum": [
+            "rect",
+            "circle",
+            "chair",
+            "platform"
+          ]
+        },
+        "width": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "height": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "angle": {
+          "type": "number"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 12
+        },
         "notes": {
           "type": "string"
         }
@@ -709,6 +743,77 @@
         "start"
       ]
     },
+    "propEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "propId": {
+          "type": "string"
+        },
+        "at": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "action": {
+          "enum": [
+            "carry",
+            "pass",
+            "place",
+            "hide"
+          ]
+        },
+        "actorId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fromActorId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "onPropId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 600
+        },
+        "x": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "propId",
+        "at",
+        "action"
+      ]
+    },
     "song": {
       "type": "object",
       "properties": {
@@ -776,6 +881,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/stageEffect"
+          }
+        },
+        "propEvents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/propEvent"
           }
         },
         "duration": {

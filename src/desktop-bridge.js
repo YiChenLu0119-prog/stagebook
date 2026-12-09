@@ -288,7 +288,7 @@
     return {saved:!dirty};
    }
    case 'mode-edit':case 'mode-rehearse':case 'mode-sing':case 'mode-song-video':case 'mode-reminder':
-   case 'appearance':case 'mode-guide':case 'edit-shortcuts':case 'help':case 'search':case 'versions':
+   case 'appearance':case 'mode-guide':case 'faq':case 'edit-shortcuts':case 'help':case 'search':case 'versions':
     await action(cmd.type);break;
    }
   }catch(e){

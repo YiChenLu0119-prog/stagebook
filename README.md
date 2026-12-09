@@ -29,6 +29,9 @@
 
 | English | 中文 |
 | :--- | :--- |
+| **Set Props & Handheld Props v2** — First-class separation for **Large Set Props** (tables, chairs with backrest direction, risers—rendered under actors with live on-stage **corner resize**, **15°-snap rotation**, and **1-click lock**) and **Handheld Props** (letters, glasses, pistols—orbiting shoulder pills that follow actors, **drag-and-drop directly onto another actor for curved arc handoffs** or onto a table so they move & rotate with it, with chips right inside each actor's timeline row). | **大道具与随身道具分离重构（Props v2）** — 彻底区分**大道具**（长桌、圆桌、带靠背方向的椅子、平台台阶——铺在演员下方，支持舞台上直接**拉角改尺寸、拖顶钮 15° 旋转**与**一键锁定防误拖**）与**随身道具**（信件、酒杯、手枪等——自动随人走位，在舞台上**直接把徽章拖给另一位演员即可生成弧线递交**，或**拖到桌子上随桌子一起移动旋转**，流转色条自动显示在演员自己的时间轴行里）。 |
+| **Built-In Illustrated FAQ Handbook** — A searchable, categorized **10-topic Illustrated FAQ** built right into Stagebook (`? → Illustrated FAQ` or `⋯ → Illustrated FAQ`), complete with offline vector diagrams for props, blocking, rhythm cues, trackpad zoom, LAN sync, and storage—each with a 1-click button that jumps straight to the feature. | **应用内图文常见问题专区（FAQ）** — 内置支持分类筛选与关键词搜索的 **10 大高频场景图文指南**（顶栏 `?` 使用引导或 `⋯ → 常见问题（图文）` 一键打开），每条均配有离线矢量示意图、分步说明、实用小技巧和「直达该功能」快捷按钮。 |
+| **Unlimited Multi-Hour Storage v2 & Update Checker** — Zero-RAM local media streaming (`stagebook://` HTTP Range), SHA-256 asset deduplication, incremental saves, and Browser IDB v2 + OPFS storage built for 2–3 hour full musicals, plus an optional startup **Update Checker** with native 1-click download. | **多小时大戏储存架构 v2 与更新检测** — 桌面端零内存按需流式读取大音视频、素材 SHA-256 自动去重、仅保存变动曲目、网页端支持分库 + OPFS，轻松承载两三小时整剧；并支持可选的**启动自动检查更新与一键下载**。 |
 | **3-Role Workspace & Larger Stage** — Streamlined single-row header split into **Edit**, **Cast** (*Walkthrough · Sing · Rehearsal video*), and **Cue deck**, giving the stage ~24% more vertical room while syncing your selected role automatically across Walkthrough and Sing. | **三大角色工作台与更大舞台视野** — 精简为单行顶栏：**排戏**、**练戏**（*走位排练 · 大字练歌 · 排练视频*）、**控台**；舞台可视高度提升约 24%，切换「走位排练」与「大字练歌」自动保持同一角色。 |
 | **Rhythm-Game Advance Beat Cue in Walkthrough** — In Cast Walkthrough, dance beat hits transform into **osu!-style shrinking golden Approach Circles** around performers on stage plus a **3-second horizontal Beat Runway & Hit Line** (desktop side panel, fullscreen top bar, and mobile bottom bar) so actors anticipate every hit on time. | **排练视图音游级卡点预告** — 演员在「走位排练」中练习时，舞台人物周围会出现类似音游的**金色缩圈预告（撞边即卡点）**，同时配备**提前 3 秒滑动的音游判定轨**（桌面侧栏、全屏舞台顶部与手机端舞台下方自动适配），跟着节奏一眼踩准大卡点。 |
 | **Actor-Bound Timeline Actions** — Dances, beat hits, partner holds, hugs, spins, and turns live **directly inside each actor's own timeline row** (no separate crowded detail lane): non-overlapping moves sit inline with walks, while simultaneous actions stack neatly underneath. | **动作与卡点直接绑定到演员时间轨** — 原地跳舞、大卡点、牵手、拥抱、转圈与转身直接作为演员自己的动作显示在**对应演员行内**（无需单独占一栏）；不重叠时与走位同一行排布，边走边牵手等同时动作自动叠放在该演员下方。 |
@@ -37,6 +40,8 @@
 | **Sharp-Corner Polyline Blocking & Formation Bar** — Add acute corners directly inside a single movement step for crisp L-turns and zigzags with uniform travel speed along the path, alongside smooth curved routes and a floating multi-select formation bar (**Arc**, **Mirror L/R**, align & distribute). | **折线走位（单步锐角拐弯）与快捷队形条** — 一个步骤内即可直接画出锐角折线拐弯并保持匀速移动，与曲线绕弯自由切换；框选多名演员后自动浮出队形条，支持**弧形排布**、**左右镜像**与对齐等距。 |
 | **1-Click Lyric-to-Blocking & Synced Video Lyrics** — Hover any lyric line in Edit to drop a blocking step right at that timestamp (`+ Step`); Rehearsal Video displays synced scrolling lyrics and lets you click any lyric to jump straight to that moment. | **歌词一键转走位与录像同步字幕** — 排戏时点歌词旁按钮即可在该句秒数一键新建走台步骤；排练视频页同步高亮滚动歌词，点任意一句即可跳转录像对应位置。 |
 | **Native Trackpad Pinch Zoom & Storage Manager** — Smooth two-finger trackpad pinch-to-zoom on macOS native App, Safari, Chrome, and touchscreens, plus a unified **Storage Manager** showing space breakdown, cleanup tools, and optional Git team backup. | **触控板双指缩放与内置储存管理** — 全面修复并打通原生 Mac 客户端、Safari、Chrome 与触屏的双指捏合缩放时间线；左下角新增**储存管理**，直观查看各剧目与素材占用、清理旧备份并支持可选 Git 团队同步。 |
+
+![Large set props with on-stage resize/rotate/lock handles, handheld props with curved pass arc, table-attached glass, and actor-bound timeline prop chips](docs/images/v10.2/props-workspace.jpg)
 
 ![Walkthrough view with osu-style golden Approach Circle on stage, Rhythm-Game Beat Runway HUD, and actor-bound timeline](docs/images/v10.2/walkthrough-rhythm.jpg)
 
@@ -144,6 +149,27 @@
 
 ## FAQ · 常见问题
 
+**English:** Stagebook also includes a built-in, offline **Illustrated FAQ & Guide** (`?` → **Illustrated FAQ** or `⋯ → Illustrated FAQ`) with 10 searchable visual walkthroughs and 1-click jump buttons.
+
+**中文：** 软件内部现已自带完全离线的 **图文常见问题指南（FAQ）**（点顶栏 `?` 或右上角 `⋯ → 常见问题（图文）` 即可打开），内置 10 大高频场景的示意图、步骤拆解与一键直达入口。
+
+![Built-in Illustrated FAQ Handbook with category pills, search bar, and vector stage diagrams](docs/images/v10.2/faq-handbook.jpg)
+
+<details>
+<summary><strong>How do I edit Large Set Props vs. Handheld Props on stage? · 大道具（桌椅）和随身道具（信件/酒杯）怎么高效编辑？</strong></summary>
+
+**English:**
+- **Large Set Props (tables, chairs, risers):** Open the left **Props** tab → **+ Set prop**. Click a set prop on stage to drag its **bottom-right corner** to resize (`W×H`), drag its **top handle** to rotate (15° snap), and click **🔒 Lock** so it never shifts accidentally while blocking actors.
+- **Handheld Props (letters, glasses, pistols):** Click **+ Handheld prop** (or open **Handheld props** right inside any actor's inspector). Drag its orbiting pill badge directly onto another actor to create a smooth **curved handoff**, or drop it onto a table so it moves and rotates with that table automatically.
+
+**中文：**
+- **大道具（桌椅、平台、景片）：** 在左侧「道具」栏点 **＋ 大道具**。在舞台上点选大道具后，拖**右下角金色方点**改尺寸、拖**顶部圆点**旋转（每 15° 自动吸附），摆好后点 **🔒 锁定**，排演员时就不会误碰拖歪。
+- **随身道具（信件、酒杯、手枪）：** 点 **＋ 随身道具**，或在演员右侧面板直接新建。在舞台上把演员肩旁的道具小徽章**直接拖到另一位演员身上**，会自动生成弧线递交动画；**拖到大道具上**会自动摆在桌面上并跟随桌子移动与旋转。
+
+![Large set props and handheld props editing workspace](docs/images/v10.2/props-workspace.jpg)
+
+</details>
+
 <details>
 <summary><strong>How do I open a ZIP someone sent me? · 收到别人发来的演出包 ZIP 怎么打开？</strong></summary>
 
@@ -223,7 +249,7 @@ python3 mobile/build_mobile.py
 # 3. Build portable offline web edition (dist/Stagebook.html) / 构建便携离线单文件网页版
 python3 build.py
 
-# 4. Run all 38 automated test suites & package validator / 运行全部 38 组自动化测试与数据校验
+# 4. Run all 42 automated test suites & package validator / 运行全部 42 组自动化测试与数据校验
 node scripts/check.cjs
 python3 validate.py dist
 ```

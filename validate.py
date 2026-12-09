@@ -69,6 +69,42 @@ def validate_lighting_reminders(song, add, loc):
             ids.add(cue['id'])
             check_sketches(cue.get('sketches', []), loc+'#'+cue['id'])
 
+def validate_props(show, song, add, loc):
+    if 'propEvents' not in song:
+        return
+    evs = song['propEvents']
+    if not isinstance(evs, list):
+        add('error', loc, 'propEvents must be an array')
+        return
+    actor_ids = {a.get('id') for a in show.get('actors', [])}
+    prop_ids = {p.get('id') for p in show.get('props', [])}
+    seen = set()
+    for ev in evs:
+        if (not isinstance(ev, dict) or not isinstance(ev.get('id'), str) or not ev['id'] or ev['id'] in seen
+                or not isinstance(ev.get('propId'), str) or not ev['propId']
+                or not numeric(ev.get('at')) or not 0 <= ev['at'] <= 86400
+                or ev.get('action') not in ('carry', 'pass', 'place', 'hide')
+                or (ev.get('actorId') is not None and (not isinstance(ev['actorId'], str) or not ev['actorId']))
+                or (ev.get('fromActorId') is not None and (not isinstance(ev['fromActorId'], str) or not ev['fromActorId']))
+                or (ev.get('onPropId') is not None and (not isinstance(ev['onPropId'], str) or not ev['onPropId']))
+                or (ev.get('duration') is not None and (not numeric(ev['duration']) or not 0 <= ev['duration'] <= 600))
+                or (ev.get('x') is not None and not numeric(ev['x']))
+                or (ev.get('y') is not None and not numeric(ev['y']))
+                or ('notes' in ev and not isinstance(ev['notes'], str))
+                or (ev.get('action') in ('carry', 'pass') and not ev.get('actorId'))):
+            add('error', loc, 'Invalid prop event entry')
+            continue
+        seen.add(ev['id'])
+        if ev['propId'] not in prop_ids:
+            add('error', loc + '#' + ev['id'], 'Prop event references unknown prop')
+        if ev.get('actorId') and ev['actorId'] not in actor_ids:
+            add('error', loc + '#' + ev['id'], 'Prop event references unknown actor')
+        if ev.get('fromActorId') and ev['fromActorId'] not in actor_ids:
+            add('error', loc + '#' + ev['id'], 'Prop handoff references unknown actor')
+        if ev.get('onPropId') and (ev['onPropId'] not in prop_ids or ev['onPropId'] == ev['propId']):
+            add('error', loc + '#' + ev['id'], 'Prop placement target is invalid')
+
+
 def validate_choreo(song, add, loc):
     if 'initialFacing' in song:
         init_f = song['initialFacing']
@@ -191,6 +227,14 @@ def validate(root):
         validate_rehearsal_metadata(s,add,entry['path'])
         show_ids.add(s['id']);all_objects=s['actors']+s['props'];ids={o['id'] for o in all_objects}
         if len(ids)!=len(all_objects):add('error',entry['path'],'Duplicate actor / prop IDs')
+        for p in s['props']:
+            if 'propKind' in p and p['propKind'] not in ('set', 'hand'): add('error', entry['path'], 'Invalid propKind')
+            if 'shape' in p and p['shape'] not in ('rect', 'circle', 'chair', 'platform'): add('error', entry['path'], 'Invalid prop shape')
+            if 'width' in p and (not numeric(p['width']) or not 1 <= p['width'] <= 200): add('error', entry['path'], 'Invalid prop width')
+            if 'height' in p and (not numeric(p['height']) or not 1 <= p['height'] <= 200): add('error', entry['path'], 'Invalid prop height')
+            if 'angle' in p and not numeric(p['angle']): add('error', entry['path'], 'Invalid prop angle')
+            if 'locked' in p and not isinstance(p['locked'], bool): add('error', entry['path'], 'Invalid prop locked flag')
+            if 'icon' in p and (not isinstance(p['icon'], str) or len(p['icon']) > 12): add('error', entry['path'], 'Invalid prop icon')
         if len(stage.get('boundary',[]))<3 or not all(point(p) for p in stage['boundary']):add('error',entry['path'],'Invalid stage boundary');continue
         polygon=flatten(stage['boundary'],True);zones=[flatten(z['points'],True) for z in stage.get('backstage',[])];walls=[flatten(w['points']) for w in stage.get('walls',[])];gates={a['id'] for a in stage.get('anchors',[])}
         allowed=lambda p:inside(p,polygon) or any(inside(p,z) for z in zones)
@@ -203,6 +247,7 @@ def validate(root):
             validate_lighting_reminders(q, add, rel)
             validate_vocal_practice(q, add, rel)
             validate_choreo(q, add, rel)
+            validate_props(s, q, add, rel)
             for obj in cast:
                 if obj not in ids:add('error',loc(obj),'Unknown actor / prop')
                 if not point(initial.get(obj)):add('error',loc(obj),'Missing or invalid initial position')
