@@ -1,7 +1,7 @@
 {
   "name": "stagebook-desktop",
   "productName": "Stagebook",
-  "version": "10.1.2",
+  "version": "10.2.0",
   "description": "Cross-platform offline desktop edition of Stagebook for musical theatre blocking and rehearsal.",
   "main": "main.cjs",
   "license": "GPL-3.0-only",

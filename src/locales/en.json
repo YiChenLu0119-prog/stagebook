@@ -2047,5 +2047,8 @@
  "🪑 大道具": "🪑 Set prop",
  "＋ 新建随身道具交给 {0}": "+ New handheld prop for {0}",
  "大道具设置": "Set prop settings",
- "随身道具流转": "Handheld prop cues"
+ "随身道具流转": "Handheld prop cues",
+ "已是最新版本 v{0}": "Up to date (v{0})",
+ "暂未连上更新源": "Could not reach update server",
+ "离线功能不受影响": "Offline rehearsal works normally"
 }

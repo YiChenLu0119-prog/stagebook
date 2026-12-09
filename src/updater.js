@@ -17,8 +17,22 @@
   downloadProgress:null, // { received, total, percent }
   downloadedPath:'',
   downloadedName:'',
-  dialogOpen:false
+  dialogOpen:false,
+  transientNotice:false,
+  lastManual:false
  };
+ let transientTimer=null;
+ function clearTransientTimer(){if(transientTimer){clearTimeout(transientTimer);transientTimer=null;}}
+ function scheduleTransientHide(ms){
+  clearTransientTimer();
+  transientTimer=setTimeout(()=>{
+   transientTimer=null;
+   if(state.status!=='available'&&!state.downloading){
+    state.transientNotice=false;
+    renderUpdateBanner();
+   }
+  },ms);
+ }
 
  function currentVersion(){
   return String(globalThis.StagebookDesktop?.version||globalThis.PAYLOAD?.appVersion||'0.0.0').trim();
@@ -138,7 +152,7 @@
   };
  }
 
- async function fetchLatestRelease(platformHint){
+ async function fetchLatestReleaseOnce(platformHint){
   const host=globalThis.StagebookDesktop;
   if(host&&typeof host.checkForUpdates==='function'){
    const res=await host.checkForUpdates();
@@ -149,7 +163,7 @@
   if(typeof fetch!=='function')return {offline:true};
   if(typeof navigator!=='undefined'&&navigator.onLine===false)return {offline:true};
   const ctrl=typeof AbortController==='function'?new AbortController():null;
-  const timer=ctrl?setTimeout(()=>ctrl.abort(),6000):null;
+  const timer=ctrl?setTimeout(()=>ctrl.abort(),12000):null;
   try{
    const resp=await fetch(LATEST_API,{
     headers:{Accept:'application/vnd.github+json'},
@@ -168,12 +182,40 @@
   }
  }
 
+ async function fetchLatestRelease(platformHint,{retries=1,retryDelayMs=800}={}){
+  let res=await fetchLatestReleaseOnce(platformHint);
+  let left=Math.max(0,Number(retries)||0);
+  while(left>0&&!res?.ok&&!res?.smokeSkipped&&(res?.offline||/^HTTP 5/.test(String(res?.error||'')))){
+   if(typeof navigator!=='undefined'&&navigator.onLine===false)break;
+   left--;
+   if(retryDelayMs>0)await new Promise(resolve=>setTimeout(resolve,retryDelayMs));
+   res=await fetchLatestReleaseOnce(platformHint);
+  }
+  return res;
+ }
+
  function renderUpdateBanner(){
   const bar=typeof $==='function'?$('#updateBanner'):null;
   if(!bar)return;
-  const showBar=state.status==='available'&&state.latest&&!state.bannerDismissed&&(readDismissedVersion()!==state.latest.version||state.downloading||state.downloadedPath);
+  const hasAvailable=state.status==='available'&&state.latest&&!state.bannerDismissed&&(readDismissedVersion()!==state.latest.version||state.downloading||state.downloadedPath);
+  const showTransient=!hasAvailable&&state.transientNotice&&!state.bannerDismissed&&['checking','up-to-date','offline','error'].includes(state.status);
+  const showBar=hasAvailable||showTransient;
   bar.classList.toggle('hidden',!showBar);
+  bar.classList.toggle('is-compact',showTransient);
+  bar.classList.toggle('is-checking',showTransient&&state.status==='checking');
+  bar.classList.toggle('is-ok',showTransient&&state.status==='up-to-date');
+  bar.classList.toggle('is-offline',showTransient&&(state.status==='offline'||state.status==='error'));
   if(!showBar){bar.innerHTML='';return;}
+  if(showTransient){
+   if(state.status==='checking'){
+    bar.innerHTML=`<span class="update-banner-text"><span class="update-spin" aria-hidden="true">↻</span><strong>${esc(tr('正在检查新版本…'))}</strong><small>${esc(ui`当前 v${state.current}`)}</small></span>`;
+   }else if(state.status==='up-to-date'){
+    bar.innerHTML=`<span class="update-banner-text"><strong>✓ ${esc(ui`已是最新版本 v${state.current}`)}</strong></span><span class="update-banner-actions"><button type="button" class="tiny" data-action="update-open-dialog">${esc(tr('详情'))}</button><button type="button" class="tiny update-close" data-action="update-dismiss-banner" aria-label="${esc(tr('关闭'))}">×</button></span>`;
+   }else{
+    bar.innerHTML=`<span class="update-banner-text"><strong>${esc(tr('暂未连上更新源'))}</strong><small>${esc(tr('离线功能不受影响'))}</small></span><span class="update-banner-actions"><button type="button" class="tiny" data-action="update-recheck">${esc(tr('重试'))}</button><button type="button" class="tiny update-close" data-action="update-dismiss-banner" aria-label="${esc(tr('关闭'))}">×</button></span>`;
+   }
+   return;
+  }
   const ver=state.latest.tag;
   let rightControls='';
   if(state.downloadedPath){
@@ -266,28 +308,54 @@
   renderUpdateDialogBody();
  }
 
- async function checkForUpdates({manual=false,platformHint}={}){
+ async function checkForUpdates({manual=false,platformHint,retries=1,retryDelayMs=800}={}){
   state.current=currentVersion();
   const autoEnabled=typeof operationPrefs==='undefined'?true:Boolean(operationPrefs.autoCheckUpdates);
   if(!manual&&!autoEnabled)return {status:'disabled'};
   if(state.status==='checking')return {status:'checking'};
+  clearTransientTimer();
   state.status='checking';
   state.error='';
-  if(manual)openUpdateDialog();
+  state.lastManual=Boolean(manual);
+  if(manual){
+   state.transientNotice=false;
+   openUpdateDialog();
+  }else{
+   state.bannerDismissed=false;
+   state.transientNotice=true;
+   renderUpdateBanner();
+  }
 
-  const res=await fetchLatestRelease(platformHint||detectPlatformHint());
+  const res=await fetchLatestRelease(platformHint||detectPlatformHint(),{retries,retryDelayMs});
   state.checkedAt=Date.now();
   if(res?.ok&&res.release){
    state.latest=res.release;
    const newer=compareVersions(res.release.version,state.current)>0;
    state.status=newer?'available':'up-to-date';
-   if(newer&&manual)state.bannerDismissed=false;
+   if(newer){
+    state.transientNotice=false;
+    if(manual)state.bannerDismissed=false;
+   }else if(!manual){
+    state.transientNotice=true;
+    scheduleTransientHide(4500);
+   }
+  }else if(res?.smokeSkipped){
+   state.status='offline';
+   state.transientNotice=false;
   }else if(res?.offline){
    state.status='offline';
    state.error=res.error||'';
+   if(!manual){
+    state.transientNotice=true;
+    scheduleTransientHide(6000);
+   }
   }else{
    state.status='error';
    state.error=res?.error||'';
+   if(!manual){
+    state.transientNotice=true;
+    scheduleTransientHide(6000);
+   }
   }
   renderUpdateBanner();
   if(state.dialogOpen&&$('#dialog')?.open)renderUpdateDialogBody();
@@ -372,7 +440,7 @@
   if(a==='update-open-dialog'){openUpdateDialog();return true;}
   if(a==='update-download'){await downloadUpdate();return true;}
   if(a==='update-open-release'){await openReleasePage();return true;}
-  if(a==='update-dismiss-banner'){state.bannerDismissed=true;renderUpdateBanner();return true;}
+  if(a==='update-dismiss-banner'){clearTransientTimer();state.transientNotice=false;state.bannerDismissed=true;renderUpdateBanner();return true;}
   if(a==='update-ignore-version'){
    if(state.latest?.version)writeDismissedVersion(state.latest.version);
    state.bannerDismissed=true;renderUpdateBanner();closeModal();
@@ -397,8 +465,8 @@
  function initOnBoot(){
   const autoEnabled=typeof operationPrefs==='undefined'?true:Boolean(operationPrefs.autoCheckUpdates);
   if(!autoEnabled)return;
-  // Delay slightly so startup audio/library boot stays 100% instant
-  setTimeout(()=>{void checkForUpdates({manual:false});},1200);
+  // Brief delay lets initial stage paint smoothly, then displays subtle checking status
+  setTimeout(()=>{void checkForUpdates({manual:false});},650);
  }
 
  globalThis.StagebookUpdater={

@@ -1,5 +1,13 @@
 # Changelog
 
+## 10.2.0 — 2026-12-09
+
+- **Standalone App Form & Storage Architecture v2**: Native macOS app (`Stagebook.app` / `.dmg`), Electron desktop shell, and Mobile PWA/Capacitor shell with built-in managed local library, same-origin zero-RAM media streaming (`stagebook://` Range), SHA-256 asset deduplication, incremental saves, Browser IDB v2 + OPFS storage, and QR-code LAN rehearsal-room sync.
+- **Set Props & Handheld Props v2**: First-class separation between Large Set Props (tables, chairs with backrest direction, risers—rendered beneath actors with on-stage corner resize, 15°-snap rotation, and 1-click lock) and Handheld Props (orbiting shoulder badges, drag-to-actor curved arc handoffs, drag-to-table attachment that moves & rotates with furniture, dual-entry Actor & Prop inspectors, actor-bound timeline chips, and Walkthrough reminders).
+- **Built-In Illustrated FAQ Handbook**: Offline 10-topic illustrated FAQ (`? → Illustrated FAQ` or `⋯ → Illustrated FAQ`) with custom vector stage diagrams, category filters, Chinese/English search, and 1-click jump buttons.
+- **Expressive Choreography, Rhythm-Game Walkthrough & Trackpad Zoom**: Unified dance ripples + golden beat hits, live `🎹 Tap-to-Edit`, partner holds/hugs/spins, optional facing/turns, sharp-corner polylines, actor-bound timeline rows, osu!-style Walkthrough Approach Circles & 3-second Beat Runway, and native 120Hz trackpad two-finger pinch zoom.
+- **Visible Startup Update Checker**: Shows an unobtrusive bottom-right status pill on launch (`Checking…` → `Up to date` / `Update available · Download` / `Offline · Retry`), with extended 12s timeout, automatic weak-network retry, and native macOS direct DMG downloads.
+
 ## 10.1.2 — 2026-11-30
 
 - Show exactly matching voice lines once as a unison group, retaining all original voice identities and editable source parts. Octave, rhythm, lyric, and note-value differences remain separate.

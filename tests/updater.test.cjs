@@ -105,46 +105,80 @@ const SAMPLE_RELEASE = {
   await h.api.action('update-ignore-version');
   assert(h.$('#updateBanner').classList.contains('hidden'), 'Ignored version hides update banner');
 
-  // 7. Up-to-date & offline checks never show banner on startup
+  // 7. Up-to-date & offline startup checks show a brief auto-dismissing status pill + auto-retry once
   h.ctx.StagebookDesktop.version = '10.3.0';
   run(h, "updateOperationPreference('autoCheckUpdates', true)");
-  const upToDate = await U.checkForUpdates({ manual: false });
+  const upToDate = await U.checkForUpdates({ manual: false, retryDelayMs: 0 });
   assert.equal(upToDate.status, 'up-to-date');
-  assert(h.$('#updateBanner').classList.contains('hidden'), 'Up-to-date stays silent');
+  assert(!h.$('#updateBanner').classList.contains('hidden'), 'Startup up-to-date shows brief status pill');
+  assert(h.$('#updateBanner').classList.contains('is-compact'), 'Startup up-to-date uses compact pill style');
+  assert(h.$('#updateBanner').innerHTML.includes('v10.3.0'), 'Compact pill displays current version');
+  // Firing the scheduled auto-hide timer hides the transient pill automatically
+  for (const [tid, entry] of [...h.timers.entries()]) {
+    if (entry.ms === 4500) { h.timers.delete(tid); entry.fn(); }
+  }
+  assert(h.$('#updateBanner').classList.contains('hidden'), 'Startup up-to-date pill auto-hides after timer');
 
+  // Auto-retry recovers cleanly from a transient first-attempt network hiccup
+  let flakyCount = 0;
+  h.ctx.StagebookDesktop.version = '10.1.2';
+  h.ctx.StagebookDesktop.checkForUpdates = async () => {
+    flakyCount++;
+    if (flakyCount === 1) return { ok: false, offline: true, error: 'TLS reset' };
+    return SAMPLE_RELEASE;
+  };
+  await h.api.action('update-dismiss-banner');
+  h.ctx.localStorage.removeItem('stagebook.update.dismissed-version');
+  const recovered = await U.checkForUpdates({ manual: false, retries: 1, retryDelayMs: 0 });
+  assert.equal(flakyCount, 2, 'Automatically retries once after transient network error');
+  assert.equal(recovered.status, 'available', 'Recovers cleanly on retry');
+
+  // Persistent offline shows compact retry pill and auto-hides after 6s (while smokeSkipped stays hidden)
   h.ctx.StagebookDesktop.checkForUpdates = async () => ({ ok: false, offline: true });
-  const offlineRes = await U.checkForUpdates({ manual: false });
+  const offlineRes = await U.checkForUpdates({ manual: false, retries: 1, retryDelayMs: 0 });
   assert.equal(offlineRes.status, 'offline');
-  assert(h.$('#updateBanner').classList.contains('hidden'), 'Offline startup check stays 100% silent');
+  assert(!h.$('#updateBanner').classList.contains('hidden'), 'Offline startup check shows brief retryable notice');
+  assert(h.$('#updateBanner').innerHTML.includes('data-action="update-recheck"'), 'Offline notice includes Retry action');
+  for (const [tid, entry] of [...h.timers.entries()]) {
+    if (entry.ms === 6000) { h.timers.delete(tid); entry.fn(); }
+  }
+  assert(h.$('#updateBanner').classList.contains('hidden'), 'Offline startup notice auto-hides cleanly');
 
-  // 8. Zero missing translations across en, zh-TW, es, ja for all updater states
+  h.ctx.StagebookDesktop.checkForUpdates = async () => ({ ok: false, offline: true, smokeSkipped: true });
+  await U.checkForUpdates({ manual: false, retries: 1, retryDelayMs: 0 });
+  assert(h.$('#updateBanner').classList.contains('hidden'), 'Smoke-test skipped check never shows banner');
+
+  // 8. Zero missing translations across en, zh-TW, es, ja for all updater states (including compact startup pills)
   for (const lang of ['en', 'zh-TW', 'es', 'ja']) {
     const hl = createApp();
     hl.ctx.localStorage = makeStorage();
-    hl.ctx.PAYLOAD.appVersion = '10.1.2';
+    hl.ctx.PAYLOAD.appVersion = '10.2.0';
     hl.api.setInterfaceLanguage(lang);
     const UL = hl.ctx.StagebookUpdater;
     hl.ctx.StagebookDesktop = {
       platform: 'macos-native',
-      version: '10.1.2',
+      version: '10.2.0',
       checkForUpdates: async () => SAMPLE_RELEASE,
       downloadUpdate: async (url, filename) => {
         UL.onDownloadProgress({ received: 1000, total: 2000, percent: 50 });
         return { ok: true, path: '/tmp/' + filename, filename, bytes: 2000 };
       }
     };
-    await UL.checkForUpdates({ manual: true });
+    await UL.checkForUpdates({ manual: false, retryDelayMs: 0 });
+    await UL.checkForUpdates({ manual: true, retryDelayMs: 0 });
     await hl.api.action('update-download');
     await hl.api.action('update-ignore-version');
     hl.ctx.StagebookDesktop.version = '10.3.0';
-    await UL.checkForUpdates({ manual: true });
+    await UL.checkForUpdates({ manual: false, retryDelayMs: 0 });
+    await UL.checkForUpdates({ manual: true, retryDelayMs: 0 });
     hl.ctx.StagebookDesktop.checkForUpdates = async () => ({ ok: false, offline: true });
-    await UL.checkForUpdates({ manual: true });
+    await UL.checkForUpdates({ manual: false, retries: 0, retryDelayMs: 0 });
+    await UL.checkForUpdates({ manual: true, retries: 0, retryDelayMs: 0 });
     await hl.api.action('operation-preferences');
     assert.deepEqual(Array.from(run(hl, 'StageI18n.missing')), [], `Zero missing updater translations in ${lang}`);
   }
 
-  console.log('PASS: semver compare, HTTPS GitHub allowlist, platform asset picker, startup check, native direct download progress/open/reveal, auto-check toggle, silent offline mode, and 5-language completeness');
+  console.log('PASS: semver compare, HTTPS GitHub allowlist, platform asset picker, visible startup pill with auto-hide & retry, native direct download progress/open/reveal, auto-check toggle, and 5-language completeness');
 })().catch((err) => {
   console.error(err);
   process.exitCode = 1;

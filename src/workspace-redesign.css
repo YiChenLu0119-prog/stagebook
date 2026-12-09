@@ -1133,6 +1133,18 @@ body.autosave-calm .topbar>button[data-action="save"]:hover{color:var(--text);bo
 @media(max-width:600px){
  .update-banner{left:10px;right:10px;bottom:10px;max-width:none;flex-wrap:wrap;gap:8px}
 }
+.update-banner.is-compact{
+ padding:7px 11px;gap:9px;border-color:var(--hairline);
+ background:color-mix(in srgb,var(--surface) 95%,var(--bg));
+ box-shadow:0 8px 22px rgba(0,0,0,.32)
+}
+.update-banner.is-compact.is-ok{border-color:#69855688}
+.update-banner.is-compact.is-ok strong{color:#b7df9b}
+.update-banner.is-compact.is-offline{border-color:#a67c3b88}
+.update-banner.is-compact.is-offline strong{color:var(--text)}
+.update-banner.is-compact .update-banner-text{display:inline-flex;align-items:center;gap:6px;flex-direction:row}
+.update-spin{display:inline-block;color:var(--gold);animation:stagebookSpin 1.1s linear infinite}
+@keyframes stagebookSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 
 
 /* =========================================================================

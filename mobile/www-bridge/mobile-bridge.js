@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '10.1.2';
+  const APP_VERSION = '10.2.0';
   const ROOT_DIR_NAME = 'StagebookLibrary';
   const MANAGED_DIR_ID = 'stagebook-mobile-library';
   const DOCUMENTS_DIR = 'DOCUMENTS';

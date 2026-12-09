@@ -2047,5 +2047,8 @@
  "🪑 大道具": "🪑 Escenografía",
  "＋ 新建随身道具交给 {0}": "+ Nueva utilería para {0}",
  "大道具设置": "Ajustes de escenografía",
- "随身道具流转": "Flujo de utilería de mano"
+ "随身道具流转": "Flujo de utilería de mano",
+ "已是最新版本 v{0}": "Actualizado (v{0})",
+ "暂未连上更新源": "Sin conexión al servidor de actualizaciones",
+ "离线功能不受影响": "El modo sin conexión funciona normal"
 }

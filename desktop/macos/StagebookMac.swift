@@ -2489,13 +2489,19 @@ final class MacUpdateService: NSObject, URLSessionDownloadDelegate {
         }
     }
 
-    private func fetchReleaseJSON(url: URL, appVersion: String, completion: @escaping (Any?, Int) -> Void) {
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.0)
+    private func fetchReleaseJSON(url: URL, appVersion: String, retries: Int = 1, completion: @escaping (Any?, Int) -> Void) {
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12.0)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("Stagebook/\(appVersion) (macOS)", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { data, resp, err in
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if err != nil || data == nil || code < 200 || code >= 300 {
+                if retries > 0 && (code == 0 || code >= 500), let self = self {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
+                        self.fetchReleaseJSON(url: url, appVersion: appVersion, retries: retries - 1, completion: completion)
+                    }
+                    return
+                }
                 DispatchQueue.main.async { completion(nil, code) }
                 return
             }
