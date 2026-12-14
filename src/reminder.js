@@ -46,6 +46,7 @@ function openReminder(){
 function leaveReminder(){
  if(!reminderOpen)return;
  cancelReminderStroke();cancelReminderRail();reminderSelection=null;
+ if(typeof clearLightingPreview==='function')clearLightingPreview();
  reminderOpen=false;pause();void exitReminderFullscreen();
  if(reminderContext.showId===showId&&reminderContext.songId===songId)loop=reminderContext.loop;
  rate=reminderContext.rate;audio.playbackRate=rate;reminderContext=null;
@@ -84,10 +85,13 @@ function renderReminderCuePicker(){
 }
 function reminderMarker(ent,p,ghost=false){
  const color=safeColor(ent.color),label=String(ent.label||ent.name||'?');
- const shape=song().propIds.includes(ent.id)?'<rect x="-4" y="-4" width="8" height="8" rx="1"':'<circle r="4"';
+ const isProp=song().propIds.includes(ent.id);
+ const shape=isProp?'<rect x="-4" y="-4" width="8" height="8" rx="1"':'<circle r="4"';
+ const pose=!ghost&&!isProp?C.poseAt(song(),ent.id,current):'standing';
+ const poseTag=pose&&pose!=='standing'&&typeof stagePoseBadgeSVG==='function'?stagePoseBadgeSVG(pose,4,3.2):'';
  return '<g class="'+(ghost?'reminder-ghost':'reminder-live')+'" transform="translate('+p.x+' '+p.y+')">'+
   shape+' fill="'+(ghost?'#f3ecd9':color)+'" stroke="'+(ghost?'#302b25':'#fffaf0')+'" stroke-width=".65"'+(ghost?' stroke-dasharray="1.5 1"':'')+'/>'+
-  '<text transform="rotate('+(-rotation)+')" y=".15" text-anchor="middle" dominant-baseline="middle" fill="'+(ghost?'#302b25':'#fff')+'" font-size="'+Math.min(4,12/label.length)+'" font-weight="700">'+esc(label)+'</text></g>';
+  '<text transform="rotate('+(-rotation)+')" y=".15" text-anchor="middle" dominant-baseline="middle" fill="'+(ghost?'#302b25':'#fff')+'" font-size="'+Math.min(4,12/label.length)+'" font-weight="700">'+esc(label)+'</text>'+poseTag+'</g>';
 }
 function updateReminder(immediate=false){
  if(!reminderOpen||!song())return;
@@ -121,6 +125,7 @@ function updateReminder(immediate=false){
   return positions.has(ent.id)&&(!p||Math.hypot(p.x-end.x,p.y-end.y)>.2);
  }).map(({ent,end})=>reminderMarker(ent,end,true)).join(''):'';
  $('#reminderActors').innerHTML=ghosts+[...positions.values()].filter(({p})=>p).map(({ent,p})=>reminderMarker(ent,p)).join('');
+ if(typeof updateReminderLightingVisual==='function')updateReminderLightingVisual();
  const duration=reminderPlaybackEnd(),playButton=$('#reminderPlay');
  updateReminderRail(duration);
  const navigation=reminderCueNeighbors();
@@ -323,14 +328,17 @@ function editReminder(id){
  else pause();
  const lines=[...q.lyrics].sort((a,b)=>a.start-b.start);
  const lyricOptions=lines.map(line=>'<option value="'+esc(line.id)+'">'+fmt(line.start)+' · '+esc(line.text.slice(0,100))+'</option>').join('');
+ const deskHTML=typeof reminderDeskFormHTML==='function'?reminderDeskFormHTML(item?.cue.desk,show(),q):'';
  modal(tr(item?'编辑提醒':'添加提醒'),ui`<form id="reminderForm">
   <label class="field"><span>提醒文字</span><textarea id="reminderText" required placeholder="例如：LX 12 · 追光给中台"></textarea></label>
   <div class="reminder-form-time"><span>${tr('提醒时间')}</span> <output id="reminderAtLabel"></output></div>
   ${lines.length?ui`<label class="field"><span>跟随某句歌词</span><select id="reminderLyricPicker"><option value="">按提示时间</option>${lyricOptions}</select></label><p class="footer-note">选一句歌词，提示时间会跟着该句移动。</p>`:''}
   <details id="reminderExact"><summary>精确输入时间</summary><label class="field"><input id="reminderAt" type="text" aria-label="提醒时间" placeholder="秒数或 分:秒" autocomplete="off"></label></details>
+  ${deskHTML}
   <p id="reminderError" class="warning" role="status"></p>
   <div class="dialogactions">${item?'<button type="button" class="danger" id="reminderDelete">'+tr('删除提醒')+'</button>':''}<button type="button" data-action="reminder-cancel">取消</button><button class="gold" type="submit">保存</button></div>
  </form>`);
+ const deskCtl=typeof bindReminderDeskForm==='function'?bindReminderDeskForm(item?.cue.desk,show()):null;
  const lyricPicker=lines.length?$('#reminderLyricPicker'):null,input=$('#reminderText');
  const atInput=$('#reminderAt'),exact=$('#reminderExact'),error=$('#reminderError');
  const findLyric=()=>lines.find(line=>line.id===lyricPicker?.value);
@@ -358,6 +366,8 @@ function editReminder(id){
   if(!text){input.focus();return;}
   const cue={...item?.cue,id:item?.cue.id||C.id('lighting'),at,text};
   if(line)cue.lyricId=line.id;else delete cue.lyricId;
+  const deskVal=deskCtl?.read(text);
+  if(deskVal)cue.desk=deskVal;else delete cue.desk;
   mutate(()=>{
    const cues=q.lightingCues??=[],index=cues.findIndex(entry=>entry.id===cue.id);
    if(index<0)cues.push(cue);else cues[index]=cue;

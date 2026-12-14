@@ -23,7 +23,8 @@ function routeHandlesHTML(m,scale){
 }
 function pathInspectorHTML(m){
  const n=routeNode(),removable=n&&(n.key!=='point'||n.index>0&&n.index<m.points.length-1);
- return ui`<div class="human-inspector-title"><h2>${esc(displayName(entity(m.entityId)))}</h2><p>路径节点 · ${m.points.length} 个</p></div>${gateRouteFields(m)}<div class="path-edit-toolbar"><button data-action="edit-insert-node">＋ 经过点</button><button data-action="edit-finish-path">完成编辑</button></div><p class="context-tip">点击经过点，再按 Delete 删除。也可右键路线添加节点；起点与终点保留。</p><button class="full node-delete-button" data-action="edit-delete-node" ${removable?'':'disabled'}>${n?.key&&n.key!=='point'?tr('清除选中弯度'):tr('删除选中经过点')} <kbd>Delete</kbd></button>`+m.points.map((p,i)=>ui`<section class="route-node-row ${n?.index===i?'active':''}"><div class="route-node-heading"><button data-action="edit-node-select:${i}">${nodeName(i,m.points.length)}</button>${i>0&&i<m.points.length-1?ui`<button data-action="edit-node-delete:${i}" class="danger" aria-label="删除经过点 ${i}">删除</button>`:tr('<span class="fixed-node-label">端点</span>')}</div><p>${esc(stageRegion(p))}</p><details class="node-coordinates"><summary>精确坐标</summary><div class="two">${field('X',`points.${i}.x`,p.x,'number','step="0.1"')}${field('Y',`points.${i}.y`,p.y,'number','step="0.1"')}</div></details></section>`).join('')+ui`<div class="row wrap"><button data-action="route-straight">整条改直线</button><button data-action="route-curve">整条改曲线</button></div>${notesField(m)}<button class="danger full" data-action="edit-delete-movement">删除本步这次行动</button>`;
+ const paceBadge=typeof moveSpeedBadgeHTML==='function'?moveSpeedBadgeHTML(show().stage,m,selectedEvent()):'';
+ return ui`<div class="human-inspector-title"><h2>${esc(displayName(entity(m.entityId)))}</h2><p>路径节点 · ${m.points.length} 个</p></div>${paceBadge}${gateRouteFields(m)}<div class="path-edit-toolbar"><button data-action="edit-insert-node">＋ 经过点</button><button data-action="edit-finish-path">完成编辑</button></div><p class="context-tip">点击经过点，再按 Delete 删除。也可右键路线添加节点；起点与终点保留。</p><button class="full node-delete-button" data-action="edit-delete-node" ${removable?'':'disabled'}>${n?.key&&n.key!=='point'?tr('清除选中弯度'):tr('删除选中经过点')} <kbd>Delete</kbd></button>`+m.points.map((p,i)=>ui`<section class="route-node-row ${n?.index===i?'active':''}"><div class="route-node-heading"><button data-action="edit-node-select:${i}">${nodeName(i,m.points.length)}</button>${i>0&&i<m.points.length-1?ui`<button data-action="edit-node-delete:${i}" class="danger" aria-label="删除经过点 ${i}">删除</button>`:tr('<span class="fixed-node-label">端点</span>')}</div><p>${esc(stageRegion(p))}</p><details class="node-coordinates"><summary>精确坐标</summary><div class="two">${field('X',`points.${i}.x`,p.x,'number','step="0.1"')}${field('Y',`points.${i}.y`,p.y,'number','step="0.1"')}</div></details></section>`).join('')+ui`<div class="row wrap"><button data-action="route-straight">整条改直线</button><button data-action="route-curve">整条改曲线</button></div>${notesField(m)}<button class="danger full" data-action="edit-delete-movement">删除本步这次行动</button>`;
 }
 function canEdit(){if(rehearsal){toast(tr('切换到「编排」后再编辑。'));return false;}return true;}
 function deleteCurrentStep(){
@@ -251,9 +252,10 @@ function handleEditingKey(e){
  if(modalOpen)return;
  if(typeof handleTapEditKey==='function'&&handleTapEditKey(e,typing,cmd))return;
  if(!typing&&!cmd&&!e.altKey&&e.shiftKey&&key==='f'){
-  if(!e.repeat)run(reminderOpen?'reminder-fullscreen':songVideoOpen?'song-video-fullscreen':singing?'sing-fullscreen':'stage-fullscreen');
+  if(!e.repeat)run(reminderOpen?'reminder-fullscreen':(typeof showModeOpen!=='undefined'&&showModeOpen)?'show-fullscreen':songVideoOpen?'song-video-fullscreen':singing?'sing-fullscreen':'stage-fullscreen');
   return;
  }
+ if(typeof showModeOpen!=='undefined'&&showModeOpen&&typeof handleShowKey==='function'&&handleShowKey(e,typing,cmd))return;
  if(reminderOpen&&handleReminderKey(e,typing,cmd))return;
  if(songVideoOpen&&handleSongVideoKey(e,typing,cmd))return;
  if(singing&&handleSingingKey(e,typing,cmd))return;

@@ -144,6 +144,7 @@ function renderSongVideo(){
  if(picker.innerHTML!==options)picker.innerHTML=options;
  picker.value=q.id;
  $('#songVideoAdd').textContent=tr(record?'更换视频':'添加视频');
+ $('#songVideoPipLaunch')?.classList.toggle('hidden',!record);
  $('#songVideoRemove').classList.toggle('hidden',!record);
  $('#songVideoFileName').textContent=record?record.name+' · '+record.width+' × '+record.height+' · '+fmt(record.duration):'';
  songVideoScreen.classList.toggle('hidden',!record);

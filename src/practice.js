@@ -110,6 +110,7 @@ function renderSinging(){
    </div>`:''}
    ${hasLyrics?ui`<button data-action="sing-passage">循环练习</button>
     <button id="singingFollow" data-action="sing-follow" ${singingFollow?'hidden':''}>回到当前句</button>`:''}
+   ${hasLyrics&&typeof singingExtrasBarHTML==='function'?singingExtrasBarHTML():''}
    <button class="singing-preferences" data-action="sing-settings" title="练歌设置" aria-label="练歌设置"><span aria-hidden="true">⚙</span></button>
   </div>
   <div id="singingLoopState" class="singing-loop-state"></div>`;
@@ -127,9 +128,11 @@ function renderSinging(){
  $('#singingContext').classList.toggle('hidden',!song().lyrics.length);
  if(!song().lyrics.length)$('#singingList').style.setProperty('--lyric-edge','0px');
  $('#singingList').style.setProperty('--sing-font',singingSize+'px');
- const signature=JSON.stringify([song().lyrics,singingRoles,StageI18n.language]);
+ const myOnlyFlag=typeof singingMyOnly!=='undefined'&&singingMyOnly;
+ const signature=JSON.stringify([song().lyrics,singingRoles,StageI18n.language,myOnlyFlag]);
  if(signature!==singingSignature){
-  $('#singingList').innerHTML=sortedSingingLyrics().map(line=>{
+  const visibleLyrics=myOnlyFlag&&sortedSingingLyrics().some(singingLineIsMine)?sortedSingingLyrics().filter(singingLineIsMine):sortedSingingLyrics();
+  $('#singingList').innerHTML=visibleLyrics.map(line=>{
    const id=esc(line.id),personal=singingNotes.get(line.id),mine=singingLineIsMine(line);
    const words=lyricSegments(line).map(segment=>`<span class="${personal?.mine||segment.roles.some(id=>singingRoles.includes(id))?'my-words':''}">${esc(segment.text)}</span>`).join('');
    const singers=line.speakerIds?.map(id=>esc(entity(id)?.name||id)).join(' / ');

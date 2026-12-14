@@ -28,6 +28,9 @@ const featureCommands=[
  {id:'updates',title:'检查更新',words:'新版本 升级 下载 更新 版本',target:'#checkUpdatesButton',menu:'.app-menu',action:'check-updates'},
  {id:'faq',title:'常见问题（图文）',words:'FAQ 问答 帮助 教程 图文 常见问题 怎么用 道具',target:'#faqMenuButton',menu:'.app-menu',fallback:'#modeGuideButton',action:'faq'},
  {id:'props',title:'大道具与随身道具',words:'道具 桌子 椅子 平台 信件 酒杯 递交 锁定 旋转 缩放',path:'编排',mode:'edit',target:'#leftTabs [data-action="left-props"]',action:'left-props'},
+ {id:'show-mode',title:'全场连续联排',words:'联排 全场 演出 连播 转场 体检 控台 提词 Calling',target:'#showMode',action:'mode-show'},
+ {id:'mixer',title:'多轨伴奏混音台',words:'混音 分轨 主唱 和声 伴奏 静音 独奏 防爆音 响度',path:'编排',mode:'edit',target:'#mixerButton',action:'mixer'},
+ {id:'stage-25d',title:'2.5D 透视舞台',words:'2.5D 3D 透视 立体 视角 舞台',path:'编排',mode:'edit',target:'#stage25DBtn',action:'stage-25d'},
  {id:'shortcuts',title:'快捷键与右键菜单',words:'键盘 热键 快捷 右键',target:'.shortcuts-button',fallback:'#modeGuideButton',action:'edit-shortcuts'}
 ];
 function featureSearchKey(value){

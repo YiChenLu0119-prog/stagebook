@@ -44,6 +44,28 @@ def validate_rehearsal_metadata(show, add, loc):
 
 def point(p):
     return isinstance(p, dict) and all(isinstance(p.get(k), (int,float)) and not isinstance(p.get(k),bool) and math.isfinite(p[k]) for k in ('x','y'))
+def validate_lighting_desk(desk, add, loc):
+    if desk is None:
+        return
+    if not isinstance(desk, dict):
+        add('error', loc, 'Invalid lighting desk object')
+        return
+    if 'action' in desk and desk['action'] not in ('up', 'fade', 'snap', 'down', 'blackout', 'follow'):
+        add('error', loc, 'Invalid lighting desk action')
+    if 'fadeMs' in desk and (not numeric(desk['fadeMs']) or not 0 <= desk['fadeMs'] <= 60000):
+        add('error', loc, 'Invalid lighting fadeMs')
+    if 'color' in desk and (not isinstance(desk['color'], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', desk['color'])):
+        add('error', loc, 'Invalid lighting color')
+    if 'zones' in desk and (not isinstance(desk['zones'], list) or not all(z in ('BL', 'BC', 'BR', 'FL', 'FC', 'FR') for z in desk['zones'])):
+        add('error', loc, 'Invalid lighting zones')
+    for key in ('foh', 'wash', 'spot'):
+        if key in desk and (not numeric(desk[key]) or not 0 <= desk[key] <= 100):
+            add('error', loc, f'Invalid lighting {key} level')
+    if 'spotTarget' in desk and desk['spotTarget'] not in ('off', 'BL', 'BC', 'BR', 'FL', 'FC', 'FR', 'actor'):
+        add('error', loc, 'Invalid lighting spotTarget')
+    if desk.get('actorId') is not None and (not isinstance(desk['actorId'], str) or not desk['actorId']):
+        add('error', loc, 'Invalid lighting actorId')
+
 def validate_lighting_reminders(song, add, loc):
     def valid_stroke(stroke):
         return (isinstance(stroke, dict) and isinstance(stroke.get('color'), str)
@@ -68,6 +90,50 @@ def validate_lighting_reminders(song, add, loc):
         else:
             ids.add(cue['id'])
             check_sketches(cue.get('sketches', []), loc+'#'+cue['id'])
+            if 'desk' in cue:
+                validate_lighting_desk(cue['desk'], add, loc+'#'+cue['id'])
+
+def validate_actor_states(show, song, add, loc):
+    if 'actorStates' not in song:
+        return
+    items = song['actorStates']
+    if not isinstance(items, list) or len(items) > 5000:
+        add('error', loc, 'Invalid actorStates array')
+        return
+    actor_ids = {a.get('id') for a in show.get('actors', [])}
+    seen = set()
+    for st in items:
+        if (not isinstance(st, dict) or not isinstance(st.get('id'), str) or not st['id'] or st['id'] in seen
+                or not isinstance(st.get('actorId'), str) or not st['actorId']
+                or not numeric(st.get('at')) or not 0 <= st['at'] <= 86400
+                or st.get('pose') not in ('standing', 'seated', 'kneeling', 'lying')):
+            add('error', loc, 'Invalid actorState entry')
+            continue
+        seen.add(st['id'])
+        if st['actorId'] not in actor_ids:
+            add('error', loc + '#' + st['id'], 'actorState references unknown actor')
+
+def validate_stems(root, rel, song, add, loc):
+    if 'stems' in song:
+        stems = song['stems']
+        if not isinstance(stems, dict):
+            add('error', loc, 'stems must be an object')
+        else:
+            for kind, entry in stems.items():
+                if kind not in ('lead', 'harmony', 'instrumental'):
+                    add('error', loc, 'Invalid stem kind: ' + str(kind))
+                elif entry is not None:
+                    if not isinstance(entry, dict) or not safe_path(entry.get('file')):
+                        add('error', loc, 'Invalid stem file path')
+                    elif not (root / pathlib.PurePosixPath(rel).parent / entry['file']).exists():
+                        add('warning', loc, 'Referenced stem audio is missing: ' + entry['file'])
+    if 'stemMix' in song:
+        mix = song['stemMix']
+        if (not isinstance(mix, dict)
+                or ('source' in mix and mix['source'] not in ('auto', 'original', 'stems'))
+                or ('master' in mix and not isinstance(mix['master'], bool))
+                or ('volume' in mix and (not numeric(mix['volume']) or not 0 <= mix['volume'] <= 1))):
+            add('error', loc, 'Invalid stemMix object')
 
 def validate_props(show, song, add, loc):
     if 'propEvents' not in song:
@@ -224,6 +290,15 @@ def validate(root):
         if not s.get('songs'):raise ValueError('Each show must have at least one song')
         if s['id']!=entry['id'] or s['id'] in show_ids:add('error',entry['path'],'Show ID mismatch/duplicate')
         if 'pauseAtSteps' in s and not isinstance(s['pauseAtSteps'],bool):add('error',entry['path'],'pauseAtSteps must be a boolean')
+        if 'physicalWidthM' in stage and (not numeric(stage['physicalWidthM']) or not 2 <= stage['physicalWidthM'] <= 100):add('error',entry['path'],'physicalWidthM must be between 2 and 100')
+        if 'lightingScenes' in s:
+            scenes=s['lightingScenes']
+            if not isinstance(scenes,list) or len(scenes)>32:add('error',entry['path'],'Invalid lightingScenes array')
+            else:
+                sids=set()
+                for sc in scenes:
+                    if not isinstance(sc,dict) or not isinstance(sc.get('id'),str) or not sc['id'] or sc['id'] in sids or not isinstance(sc.get('name'),str) or not sc['name'].strip():add('error',entry['path'],'Invalid lightingScene entry')
+                    else:sids.add(sc['id']);validate_lighting_desk(sc,add,entry['path']+'#'+sc['id'])
         validate_rehearsal_metadata(s,add,entry['path'])
         show_ids.add(s['id']);all_objects=s['actors']+s['props'];ids={o['id'] for o in all_objects}
         if len(ids)!=len(all_objects):add('error',entry['path'],'Duplicate actor / prop IDs')
@@ -248,6 +323,8 @@ def validate(root):
             validate_vocal_practice(q, add, rel)
             validate_choreo(q, add, rel)
             validate_props(s, q, add, rel)
+            validate_actor_states(s, q, add, rel)
+            validate_stems(root, rel, q, add, rel)
             for obj in cast:
                 if obj not in ids:add('error',loc(obj),'Unknown actor / prop')
                 if not point(initial.get(obj)):add('error',loc(obj),'Missing or invalid initial position')

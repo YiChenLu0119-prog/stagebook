@@ -2,9 +2,15 @@
 let appRootDir=null;
 const encoder=new TextEncoder(),decoder=new TextDecoder();
 const json=value=>JSON.stringify(value,null,2)+'\n';
-function assetMimeType(path){const ext=path.split('.').at(-1).toLowerCase();return {mp3:'audio/mpeg',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime'}[ext]||'';}
+function assetMimeType(path){const ext=path.split('.').at(-1).toLowerCase();return {mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',ogg:'audio/ogg',flac:'audio/flac',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime'}[ext]||'';}
 function songMediaReferences(s,q){
  const refs=[];if(q.audio)refs.push({key:`shows/${s.id}/songs/${q.id}/${q.audio.file}`,label:q.title,kind:'audio'});
+ if(q.stems&&typeof q.stems==='object'){
+  for(const k of C.STEM_KINDS){
+   const st=q.stems[k];
+   if(st?.file)refs.push({key:`shows/${s.id}/songs/${q.id}/${st.file}`,label:q.title+' / '+(st.originalName||k),kind:'stem',stemKind:k});
+  }
+ }
  if(q.rehearsalVideo)refs.push({key:`shows/${s.id}/songs/${q.id}/${q.rehearsalVideo.file}`,label:q.title+' / '+q.rehearsalVideo.name,kind:'rehearsal-video',mimeType:q.rehearsalVideo.mimeType});
  for(const cue of q.cues)for(const a of cue.attachments||[])refs.push({key:`shows/${s.id}/songs/${q.id}/${a.file}`,label:q.title+' / '+cue.title+' / '+a.name,kind:'attachment',attachment:a});return refs;
 }

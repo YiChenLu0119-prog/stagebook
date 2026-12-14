@@ -41,7 +41,7 @@ async function linkedEmbeddedAssetFile(key){
  if(linkedAssetLoads.has(key))return linkedAssetLoads.get(key);
  try{
   const item=linkedAssetInfo(key);
-  if(!item||!['audio/mpeg','image/jpeg','image/png','image/webp',...Object.keys(C.rehearsalVideoMimes)].includes(item.mimeType))return null;
+  if(!item||!['audio/mpeg','audio/wav','audio/mp4','audio/ogg','audio/flac','image/jpeg','image/png','image/webp',...Object.keys(C.rehearsalVideoMimes)].includes(item.mimeType))return null;
   const urls=(Array.isArray(item.parts)?item.parts:[item.file]).map(localPackageAssetURL);
   if(!urls.length||urls.includes(null))return null;
   const operation=(async()=>{
@@ -114,6 +114,7 @@ async function loadAudio(){
  const generation=++audioLoadGeneration,identity=song();audioPlayGeneration++;audioSilentMode=false;
  if(audioImportCancel){audioImportGeneration++;audioImportCancel();audioImportCancel=null;audioImportBusy=false;}
  releaseAudio();audio=new Audio();audioError='';audioState=identity?.audio?'loading':'none';updateTransport();
+ if(typeof StagebookMixer!=='undefined'&&identity?.stems)void StagebookMixer.loadStemsForCurrentSong();
  if(!identity?.audio){audioReady=Promise.resolve(false);return false;}
  const operation=(async()=>{
   try{const key=keyPath()+identity.audio.file,remoteUrl=typeof StagebookTeam!=='undefined'?StagebookTeam.remoteAssetURL?.(key):null,directDesktopUrl=!remoteUrl&&typeof StagebookDesktopBridge!=='undefined'?StagebookDesktopBridge.directAssetURL?.(key):null,file=(remoteUrl||directDesktopUrl)?null:await resourceFile(key);if(generation!==audioLoadGeneration||identity!==song())return false;
