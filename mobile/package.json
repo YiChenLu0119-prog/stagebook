@@ -1,6 +1,6 @@
 {
   "name": "stagebook-mobile",
-  "version": "10.2.0",
+  "version": "10.3.0",
   "description": "Capacitor iOS, iPadOS, and Android wrapper for Stagebook offline musical theatre blocking and rehearsal.",
   "license": "GPL-3.0-only",
   "private": true,

@@ -4,12 +4,12 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '10.2.0';
+  const APP_VERSION = '10.3.0';
   const ROOT_DIR_NAME = 'StagebookLibrary';
   const MANAGED_DIR_ID = 'stagebook-mobile-library';
   const DOCUMENTS_DIR = 'DOCUMENTS';
   const CACHE_DIR = 'CACHE';
-  const AUDIO_EXTS = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.aac']);
+  const AUDIO_EXTS = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.aac', '.flac']);
   const MEDIA_EXTS = new Set(['.mp4', '.webm', '.mov', '.jpg', '.jpeg', '.png', '.webp']);
   const ALLOWED_URL_COMMANDS = new Set([
     'storage-manager',

@@ -1,5 +1,14 @@
 # Changelog
 
+## 10.3.0 — 2026-12-15
+
+- **Continuous Show Run-Through & Calling Console (`联排`)**: Whole-show segmented timeline scrubber across all songs with automatic song-to-song transitions, expandable Pre-Show Readiness Check (`开演前逐曲体检`), `-5s` transition rehearsal, whole-show Lighting Calling prompter (`下一灯光` / `准备切灯` / `GO`), live stage lighting/pose/prop preview, and Live Lock (`演出锁定`).
+- **Visual Lighting Desk & Preset Library**: Boundary-clipped SVG lighting visualization adapting to any stage shape and audience side, Try-Light preset bar with `恢复跟随` and `-5s` cue preview, smooth crossfades, actor follow-spot tracking, full Lighting Preset Library CRUD, and structured lighting parameters inside the Lighting Cue Prompter.
+- **Offline Multi-Track Stem Mixer & Loudness Scanner**: 100% offline Web Audio mixer for Lead / Harmony / Instrumental tracks (`.mp3`, `.wav`, `.m4a`, `.ogg`, `.flac`) with Mute/Solo + headroom, live peak meters, gated RMS loudness scanner, soft-knee anti-clip limiter, and quick rehearsal presets.
+- **Actor Poses, Pace Safety & Stage Polish**: Timed actor poses (`Standing` / `Seated` / `Kneeling` / `Lying`) with stage badges and Walkthrough HUD, physical stage width (`m`) and move pace safety badges (`静止` → `急跑 ⚠`), display-only offstage wing queueing, crowded label de-cluttering, and horizontal center alignment.
+- **Universal 2.5D Perspective Stage, Floating PiP Video & Singing Extras**: Interactive `2D / 2.5D` perspective stage with direct actor dragging, 3D walls/set props, and volumetric spotlight cones; draggable floating PiP reference video with persisted `±0.1s` / `±0.5s` sync offset; offline Singing Practice self-recorder, `仅看我的唱段` filter, and printable personal script sheet.
+- **Native macOS Support**: Added `.flac` audio handling, microphone permission for local singing self-check recording, and native Save Sheet export for printable personal scripts.
+
 ## 10.2.0 — 2026-12-09
 
 - **Standalone App Form & Storage Architecture v2**: Native macOS app (`Stagebook.app` / `.dmg`), Electron desktop shell, and Mobile PWA/Capacitor shell with built-in managed local library, same-origin zero-RAM media streaming (`stagebook://` Range), SHA-256 asset deduplication, incremental saves, Browser IDB v2 + OPFS storage, and QR-code LAN rehearsal-room sync.
