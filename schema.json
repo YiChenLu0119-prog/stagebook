@@ -419,6 +419,11 @@
         "duration": {
           "type": "number",
           "exclusiveMinimum": 0
+        },
+        "syncOffset": {
+          "type": "number",
+          "minimum": -3600,
+          "maximum": 3600
         }
       },
       "required": [
