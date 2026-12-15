@@ -57,7 +57,7 @@ private func stagebookIsSafeArchivePath(_ relPath: String) -> Bool {
 
 private func stagebookShouldStoreUncompressed(_ arcPath: String) -> Bool {
     let ext = (arcPath as NSString).pathExtension.lowercased()
-    return ["mp3", "mp4", "m4a", "webm", "mov", "jpg", "jpeg", "png", "webp", "ogg", "aac"].contains(ext)
+    return ["mp3", "mp4", "m4a", "webm", "mov", "jpg", "jpeg", "png", "webp", "ogg", "aac", "flac"].contains(ext)
 }
 
 private func stagebookCompressRawDeflate(_ input: Data) -> Data? {
@@ -1013,7 +1013,7 @@ final class DesktopFileRegistry {
         var seenInodes: Set<String> = []
         var seenMediaInodes: Set<String> = []
 
-        let audioExts: Set<String> = ["mp3", "m4a", "wav", "ogg", "aac"]
+        let audioExts: Set<String> = ["mp3", "m4a", "wav", "ogg", "aac", "flac"]
         let mediaExts: Set<String> = ["mp4", "webm", "mov", "jpg", "jpeg", "png", "webp"]
 
         let freeDiskBytes: Int64? = (try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage)
@@ -1141,7 +1141,7 @@ final class DesktopFileRegistry {
         let root = activeStorageURL()
         let showsRoot = root.appendingPathComponent("shows", isDirectory: true)
         let vaultRoot = root.appendingPathComponent(".stagebook-vault/sha256", isDirectory: true)
-        let mediaExts: Set<String> = ["mp3", "m4a", "wav", "ogg", "aac", "mp4", "webm", "mov", "jpg", "jpeg", "png", "webp"]
+        let mediaExts: Set<String> = ["mp3", "m4a", "wav", "ogg", "aac", "flac", "mp4", "webm", "mov", "jpg", "jpeg", "png", "webp"]
         var deduplicatedFiles = 0
         var removedSidecars = 0
         var prunedVaultFiles = 0
@@ -1328,6 +1328,7 @@ final class StagebookSchemeHandler: NSObject, WKURLSchemeHandler {
         case "wav": return "audio/wav"
         case "ogg": return "audio/ogg"
         case "aac": return "audio/aac"
+        case "flac": return "audio/flac"
         case "mp4": return "video/mp4"
         case "webm": return "video/webm"
         case "mov": return "video/quicktime"
@@ -1569,7 +1570,7 @@ final class MacLanRoomServer {
 
     private static let allowedMediaMimes: [String: String] = [
         "mp3": "audio/mpeg", "m4a": "audio/mp4", "wav": "audio/wav",
-        "ogg": "audio/ogg", "aac": "audio/aac",
+        "ogg": "audio/ogg", "aac": "audio/aac", "flac": "audio/flac",
         "mp4": "video/mp4", "webm": "video/webm", "mov": "video/quicktime",
         "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"
     ]
@@ -3798,6 +3799,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { resp in
             completionHandler(resp == .alertFirstButtonReturn ? field.stringValue : nil)
+        }
+    }
+
+    @available(macOS 12.0, *)
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let proto = origin.protocol.lowercased()
+        let host = origin.host.lowercased()
+        let trusted = proto == "stagebook" || host == "localhost" || host == "127.0.0.1"
+        if trusted && type == .microphone {
+            decisionHandler(.grant)
+        } else {
+            decisionHandler(.deny)
         }
     }
 

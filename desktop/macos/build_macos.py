@@ -199,6 +199,7 @@ def main():
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
         "NSLocalNetworkUsageDescription": "Stagebook uses the local Wi-Fi network to host a rehearsal room and sync blocking, lyrics, and audio directly with cast and crew devices.",
+        "NSMicrophoneUsageDescription": "Stagebook uses the microphone only when you record a local singing self-check take in Singing Practice; recordings stay in memory and are never uploaded.",
         "NSHumanReadableCopyright": "Stagebook — GPL-3.0-only",
         "CFBundleDocumentTypes": [
             {

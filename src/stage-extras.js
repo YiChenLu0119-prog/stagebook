@@ -553,11 +553,20 @@ function printPersonalSingingScript() {
  const btn = $('#printScriptNow');
  if (btn) {
   btn.onclick = () => {
-   const w = window.open?.('', '_blank', 'width=820,height=920');
-   if (!w) { window.print?.(); return; }
-   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(q.title)} - ${esc(roleNames)}</title>
-    <style>body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;max-width:740px;margin:28px auto;color:#1b1917;line-height:1.65}h1{font-size:22px;margin:0 0 4px}.meta{color:#666;font-size:13px;margin:0 0 18px;padding-bottom:10px;border-bottom:1px solid #ddd}.script-row{display:flex;gap:14px;padding:7px 10px;border-bottom:1px solid #eee}.script-row.is-mine{background:#fdf6e3;border-left:4px solid #b58326;font-weight:600}time{font-family:monospace;color:#777;min-width:52px;font-size:12px;padding-top:3px}.mine-tag{display:inline-block;padding:1px 6px;border-radius:4px;background:#b58326;color:#fff;font-size:11px;margin-right:4px}.script-who{font-size:12px;color:#666;font-weight:400}.script-note{font-size:12px;color:#8c4a1d;margin-top:2px;font-weight:400}</style>
-    </head><body><h1>${esc(s.title)} · ${esc(q.title)}</h1><p class="meta">${esc(tr('角色'))}：${esc(roleNames)}</p>${rows}</body></html>`);
+   const docHTML = `<!doctype html><html lang="${StageI18n.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(q.title)} - ${esc(roleNames)}</title>
+    <style>body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;max-width:740px;margin:28px auto;padding:0 20px;color:#1b1917;line-height:1.65}h1{font-size:22px;margin:0 0 4px}.meta{color:#666;font-size:13px;margin:0 0 18px;padding-bottom:10px;border-bottom:1px solid #ddd}.script-row{display:flex;gap:14px;padding:7px 10px;border-bottom:1px solid #eee}.script-row.is-mine{background:#fdf6e3;border-left:4px solid #b58326;font-weight:600}time{font-family:monospace;color:#777;min-width:52px;font-size:12px;padding-top:3px}.mine-tag{display:inline-block;padding:1px 6px;border-radius:4px;background:#b58326;color:#fff;font-size:11px;margin-right:4px}.script-who{font-size:12px;color:#666;font-weight:400}.script-note{font-size:12px;color:#8c4a1d;margin-top:2px;font-weight:400}.print-bar{margin-bottom:14px}.print-bar button{padding:8px 14px;border-radius:6px;border:1px solid #ccc;background:#f8f5ee;cursor:pointer}@media print{.print-bar{display:none}body{max-width:none;margin:0;padding:0}@page{size:auto;margin:16mm}}</style>
+    </head><body><div class="print-bar"><button onclick="window.print()">${esc(tr('打印 / 存为 PDF'))}</button></div><h1>${esc(s.title)} · ${esc(q.title)}</h1><p class="meta">${esc(tr('角色'))}：${esc(roleNames)}</p>${rows}</body></html>`;
+   const w = window.StagebookDesktop ? null : window.open?.('', '_blank', 'width=820,height=920');
+   if (!w) {
+    if (typeof download === 'function') {
+     const safeName = [s.title, q.title, roleNames].join('-').replace(/[\\/:*?"<>|]/g, '-');
+     download(new Blob([docHTML], { type: 'text/html;charset=utf-8' }), safeName + '.html');
+    } else {
+     window.print?.();
+    }
+    return;
+   }
+   w.document.write(docHTML);
    w.document.close();
    w.focus();
    w.print();
