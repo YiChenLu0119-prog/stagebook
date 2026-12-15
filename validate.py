@@ -390,6 +390,8 @@ def validate(root):
                         add('error',rel,'Rehearsal video exceeds 1080p bounds')
                     if not isinstance(video.get('name'),str) or type(video.get('bytes')) is not int or video['bytes']<=0 or not numeric(video.get('duration')) or video['duration']<=0 or video.get('mimeType') not in {'video/mp4','video/webm','video/quicktime'}:
                         add('error',rel,'Invalid rehearsal video name, size, duration or media type')
+                    if 'syncOffset' in video and (not numeric(video.get('syncOffset')) or abs(video['syncOffset'])>3600):
+                        add('error',rel,'Invalid rehearsal video syncOffset')
                     path=video.get('file')
                     if not isinstance(path,str) or not safe_path(path):add('error',rel,'Invalid rehearsal video path')
                     elif not (root/pathlib.PurePosixPath(rel).parent/path).is_file():add('warning',rel,'Rehearsal video file is missing: '+path)

@@ -102,6 +102,13 @@
 .ref-pip-btns{display:flex;align-items:center;gap:4px;flex:none}
 .ref-pip-btns button{min-height:24px;padding:2px 7px;border-radius:6px;border:1px solid transparent;color:var(--muted)}
 .ref-pip-btns button:hover{color:var(--text);background:var(--raised);border-color:var(--hairline)}
+.ref-pip-btns button.ref-cal-btn{font-variant-numeric:tabular-nums;border-color:var(--hairline);background:var(--surface)}
+.ref-pip-btns button.ref-cal-btn.has-offset{color:var(--gold);border-color:var(--accent-border);background:var(--accent-soft)}
+.ref-pip-btns button.ref-cal-btn.selected{color:var(--gold);border-color:var(--gold);background:var(--accent-soft);font-weight:600}
+.ref-offset-nudge button.ref-cal-done{
+ background:var(--gold);color:var(--accent-ink);border-color:var(--gold);font-weight:650;padding:1px 8px;
+}
+.ref-offset-nudge button.ref-cal-done:hover{background:#edd09b;color:var(--accent-ink)}
 .ref-pip-stage-box{position:relative;background:#0c0b0a;flex:none}
 .ref-video-dock video{width:100%;aspect-ratio:16/9;background:#0c0b0a;display:block;object-fit:contain;cursor:pointer}
 .ref-pip-wait{

@@ -937,10 +937,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 
 // =========================================================================
-// 3. Side-Docked Simultaneous-Playback Reference Video + Dual-Origin Sliders
+// 3. Side-Docked Simultaneous-Playback Reference Video + Fixed Sync Calibration
 // =========================================================================
 
 let refPipOpen = false;
+let refPipCalibrating = false;
+let refPipCalSongKey = '';
 let refPipMuted = true;
 let refPipMuteManual = false;
 let refPipUrl = null;
@@ -951,23 +953,60 @@ let refPipAnchorVideoTime = 0;
 let refPipMounted = false;
 let refPipMountedLang = '';
 let refPipWasVisible = false;
+let refPipLastHardSeekAt = 0;
+let refPipPlayPending = false;
+let refPipPendingScrubTime = null;
+let refPipLastScrubAt = 0;
+let refPipScrubTimer = 0;
+let refPipStageScrubRaf = 0;
+let refPipPendingStageTime = null;
 
 const refPipOffsets = new Map();
+const refPipCalibrated = new Map();
 
 function refPipOffsetKey(s = show(), q = song()) {
  return s && q ? `stagebook.refVideoOffset:${s.id}/${q.id}` : '';
 }
 
-function getRefPipOffset() {
- const k = refPipOffsetKey();
+function refPipCalKey(s = show(), q = song()) {
+ return s && q ? `stagebook.refVideoCalibrated:${s.id}/${q.id}` : '';
+}
+
+function clampRefPipOffset(sec) {
+ return Math.round(Math.max(-3600, Math.min(3600, Number(sec) || 0)) * 10) / 10;
+}
+
+function isRefPipCalibrated(s = show(), q = song()) {
+ if (!s || !q || !q.rehearsalVideo) return false;
+ if (Number.isFinite(q.rehearsalVideo.syncOffset)) return true;
+ const k = refPipCalKey(s, q);
+ if (k && refPipCalibrated.get(k)) return true;
+ try {
+  if (k && localStorage.getItem(k) === '1') {
+   refPipCalibrated.set(k, true);
+   return true;
+  }
+ } catch {}
+ return false;
+}
+
+function getRefPipOffset(s = show(), q = song()) {
+ const k = refPipOffsetKey(s, q);
  if (!k) return 0;
+ if (refPipDragging !== null && refPipOffsets.has(k)) return refPipOffsets.get(k);
+ const stored = q?.rehearsalVideo?.syncOffset;
+ if (Number.isFinite(stored)) {
+  const clamped = clampRefPipOffset(stored);
+  refPipOffsets.set(k, clamped);
+  return clamped;
+ }
  if (refPipOffsets.has(k)) return refPipOffsets.get(k);
  try {
   const raw = localStorage.getItem(k);
   if (raw != null && raw !== '') {
    const v = Number(raw);
    if (Number.isFinite(v)) {
-    const clamped = Math.max(-3600, Math.min(3600, v));
+    const clamped = clampRefPipOffset(v);
     refPipOffsets.set(k, clamped);
     return clamped;
    }
@@ -978,15 +1017,49 @@ function getRefPipOffset() {
 
 function saveRefPipOffset(sec) {
  const k = refPipOffsetKey();
- const v = Math.round(Math.max(-3600, Math.min(3600, Number(sec) || 0)) * 10) / 10;
+ const v = clampRefPipOffset(sec);
  if (k) refPipOffsets.set(k, v);
  try { if (k) localStorage.setItem(k, String(v)); } catch {}
  return v;
 }
 
-function setRefPipOffset(sec) {
- saveRefPipOffset(sec);
+function commitRefPipCalibration({ value, close = false, notify = false } = {}) {
+ const s = show(), q = song();
+ const v = saveRefPipOffset(value !== undefined ? value : getRefPipOffset(s, q));
+ const ck = refPipCalKey(s, q);
+ if (ck) {
+  refPipCalibrated.set(ck, true);
+  try { localStorage.setItem(ck, '1'); } catch {}
+ }
+ if (q?.rehearsalVideo && typeof canEdit === 'function' && canEdit() && q.rehearsalVideo.syncOffset !== v) {
+  mutate(() => { q.rehearsalVideo.syncOffset = v; }, false);
+ }
+ if (close) refPipCalibrating = false;
  updateRefPipReadouts();
+ syncStageCompanionLayout();
+ if (notify) {
+  toast(tr('已保存视频卡点。'));
+ }
+ return v;
+}
+
+function resetRefPipCalibrationForSong(s = show(), q = song()) {
+ const ok = refPipOffsetKey(s, q), ck = refPipCalKey(s, q);
+ if (ok) {
+  refPipOffsets.delete(ok);
+  try { localStorage.removeItem(ok); } catch {}
+ }
+ if (ck) {
+  refPipCalibrated.delete(ck);
+  try { localStorage.removeItem(ck); } catch {}
+ }
+ refPipCalSongKey = '';
+ refPipCalibrating = true;
+}
+
+function setRefPipOffset(sec) {
+ const v = saveRefPipOffset(sec);
+ commitRefPipCalibration({ value: v, close: false, notify: false });
  syncRefPipVideo(true);
 }
 
@@ -997,9 +1070,21 @@ function syncRefPipDefaultMute() {
  refPipMuted = hasSongAudio;
 }
 
+function clearRefPipScrubTimers() {
+ clearTimeout(refPipScrubTimer);
+ refPipScrubTimer = 0;
+ refPipPendingScrubTime = null;
+ cancelAnimationFrame(refPipStageScrubRaf);
+ refPipStageScrubRaf = 0;
+ refPipPendingStageTime = null;
+}
+
 function releaseRefPipUrl() {
  refPipLoadGen++;
  refPipDragging = null;
+ refPipPlayPending = false;
+ refPipLastHardSeekAt = 0;
+ clearRefPipScrubTimers();
  const player = $('#refPipPlayer');
  if (player?.getAttribute?.('src')) {
   player.pause();
@@ -1012,6 +1097,45 @@ function releaseRefPipUrl() {
  }
  refPipUrl = null;
  refPipAssetKey = '';
+}
+
+function applyRefPipRate(v, targetRate) {
+ if (!v) return;
+ const safe = Math.max(0.25, Math.min(2.5, Number(targetRate) || 1));
+ if (Math.abs((v.playbackRate || 1) - safe) > 0.005) {
+  try { v.playbackRate = safe; } catch {}
+ }
+}
+
+function flushRefPipScrubSeek(force = false) {
+ if (refPipPendingScrubTime === null) return;
+ const vp = $('#refPipPlayer');
+ if (!vp) { clearRefPipScrubTimers(); return; }
+ if (!force && vp.seeking) return;
+ const vt = refPipPendingScrubTime;
+ refPipPendingScrubTime = null;
+ clearTimeout(refPipScrubTimer);
+ refPipScrubTimer = 0;
+ refPipLastScrubAt = performance.now();
+ try { vp.pause(); vp.currentTime = vt; } catch {}
+}
+
+function scheduleRefPipScrubSeek(vt) {
+ const vp = $('#refPipPlayer');
+ if (!vp) return;
+ const now = performance.now();
+ if (!vp.seeking && (!canAnimateUI() || now - refPipLastScrubAt >= 55)) {
+  refPipPendingScrubTime = null;
+  clearTimeout(refPipScrubTimer);
+  refPipScrubTimer = 0;
+  refPipLastScrubAt = now;
+  try { vp.pause(); vp.currentTime = vt; } catch {}
+ } else {
+  refPipPendingScrubTime = vt;
+  if (!refPipScrubTimer) {
+   refPipScrubTimer = setTimeout(() => flushRefPipScrubSeek(false), 65);
+  }
+ }
 }
 
 async function ensureRefPipMedia() {
@@ -1070,25 +1194,58 @@ function syncStageCompanionLayout() {
  $('#stageAndLyrics')?.classList?.toggle('companion-video', vidVisible);
 }
 
+function updateRefPipWaitBadge(v, rawTarget) {
+ const waitBadge = $('#refPipWaitBadge');
+ if (!waitBadge) return;
+ if (v?.error) { showRefPipError(); return; }
+ if (refPipDragging === null && rawTarget < -0.05) {
+  setText(waitBadge, ui`视频将在 ${Math.abs(rawTarget).toFixed(1)}s 后同步开始`);
+  waitBadge.classList.remove('hidden');
+ } else if (refPipDragging === null && Number.isFinite(v?.duration) && v.duration > 0 && rawTarget >= v.duration - 0.04) {
+  setText(waitBadge, tr('视频已播完'));
+  waitBadge.classList.remove('hidden');
+ } else {
+  waitBadge.classList.add('hidden');
+ }
+}
+
 function updateRefPipReadouts() {
  if (!refPipMounted) return;
  const q = song();
  const off = getRefPipOffset();
  const offLabel = (off >= 0 ? '+' : '') + off.toFixed(1) + 's';
  const v = $('#refPipPlayer');
+ const rawTarget = current + off;
+
+ setText($('#refPipTitleText'), q?.rehearsalVideo?.name || tr('参考视频'));
+ $('#refPipMuteBtn')?.setAttribute('aria-pressed', String(refPipMuted));
+
+ const calBtn = $('#refPipCalBtn');
+ if (calBtn) {
+  const hasOff = Math.abs(off) >= 0.05;
+  setText(calBtn, hasOff ? ui`卡点 ${offLabel}` : tr('校准'));
+  calBtn.classList.toggle('selected', refPipCalibrating);
+  calBtn.classList.toggle('has-offset', hasOff && !refPipCalibrating);
+  calBtn.setAttribute('aria-expanded', String(refPipCalibrating));
+ }
+
+ const calDrawer = $('#refPipCalibration');
+ if (calDrawer) calDrawer.classList.toggle('hidden', !refPipCalibrating);
+
+ updateRefPipWaitBadge(v, rawTarget);
+
+ // Skip all slider & time DOM mutations when calibration drawer is collapsed!
+ if (!refPipCalibrating) return;
+
  const vDur = refPipVideoDuration();
  const sDur = Math.max(1, time());
- const rawTarget = current + off;
  const vDisplay = refPipDragging === 'video'
   ? Math.max(0, Number($('#refPipVideoSlider')?.value) || 0)
   : refPipDragging === 'stage'
    ? refPipAnchorVideoTime
    : Math.max(0, Math.min(vDur, rawTarget));
 
- setText($('#refPipTitleText'), q?.rehearsalVideo?.name || tr('参考视频'));
  setText($('#refPipOffsetVal'), offLabel);
- $('#refPipMuteBtn')?.setAttribute('aria-pressed', String(refPipMuted));
-
  const hintEl = $('#refPipOriginHint');
  const hintText = refPipOriginHintText(off);
  if (hintEl) {
@@ -1101,27 +1258,13 @@ function updateRefPipReadouts() {
 
  const vSlider = $('#refPipVideoSlider');
  if (vSlider) {
-  vSlider.max = String(vDur);
+  if (vSlider.max !== String(vDur)) vSlider.max = String(vDur);
   if (refPipDragging !== 'video') vSlider.value = String(Math.min(vDur, vDisplay));
  }
  const sSlider = $('#refPipStageSlider');
  if (sSlider) {
-  sSlider.max = String(sDur);
+  if (sSlider.max !== String(sDur)) sSlider.max = String(sDur);
   if (refPipDragging !== 'stage') sSlider.value = String(Math.min(sDur, current));
- }
-
- const waitBadge = $('#refPipWaitBadge');
- if (waitBadge) {
-  if (v?.error) { showRefPipError(); return; }
-  if (refPipDragging === null && rawTarget < -0.05) {
-   setText(waitBadge, ui`视频将在 ${Math.abs(rawTarget).toFixed(1)}s 后同步开始`);
-   waitBadge.classList.remove('hidden');
-  } else if (refPipDragging === null && Number.isFinite(v?.duration) && v.duration > 0 && rawTarget >= v.duration - 0.04) {
-   setText(waitBadge, tr('视频已播完'));
-   waitBadge.classList.remove('hidden');
-  } else {
-   waitBadge.classList.add('hidden');
-  }
  }
 }
 
@@ -1133,8 +1276,7 @@ function updateRefPipTransport() {
 function syncRefPipVideo(forceSeek = false) {
  const v = $('#refPipPlayer');
  if (!v || !refPipOpen || !song()?.rehearsalVideo || !refPipWasVisible) return;
- v.muted = refPipMuted;
- v.playbackRate = rate;
+ if (v.muted !== refPipMuted) v.muted = refPipMuted;
 
  if (refPipDragging === 'video' || refPipDragging === 'stage') {
   try { v.pause(); } catch {}
@@ -1146,33 +1288,66 @@ function syncRefPipVideo(forceSeek = false) {
  const vDur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Infinity;
 
  if (rawTarget < -0.05) {
+  refPipPlayPending = false;
+  applyRefPipRate(v, rate);
   try { v.pause(); } catch {}
-  if (forceSeek || (v.currentTime || 0) > 0.08) {
+  if (!v.seeking && (forceSeek || (v.currentTime || 0) > 0.08)) {
    try { v.currentTime = 0; } catch {}
   }
-  updateRefPipReadouts();
+  if (refPipCalibrating) updateRefPipReadouts();
+  else updateRefPipWaitBadge(v, rawTarget);
   return;
  }
  if (Number.isFinite(vDur) && rawTarget >= vDur - 0.04) {
+  refPipPlayPending = false;
+  applyRefPipRate(v, rate);
   try { v.pause(); } catch {}
-  if (forceSeek) {
+  if (forceSeek && !v.seeking) {
    try { v.currentTime = vDur; } catch {}
   }
-  updateRefPipReadouts();
+  if (refPipCalibrating) updateRefPipReadouts();
+  else updateRefPipWaitBadge(v, rawTarget);
   return;
  }
 
  const target = Math.max(0, Math.min(vDur, rawTarget));
- if (forceSeek || Math.abs((v.currentTime || 0) - target) > 0.28) {
-  try { v.currentTime = target; } catch {}
- }
+ const now = performance.now();
+
  if (playing) {
-  if (v.paused) v.play?.().catch?.(() => {});
+  if (forceSeek) {
+   applyRefPipRate(v, rate);
+   try { v.currentTime = target; } catch {}
+   refPipLastHardSeekAt = now;
+  } else if (!v.seeking && (v.readyState === undefined || v.readyState >= 1)) {
+   const drift = (v.currentTime || 0) - target;
+   const absDrift = Math.abs(drift);
+   if (absDrift > 0.75 && now - refPipLastHardSeekAt >= 1200) {
+    applyRefPipRate(v, rate);
+    try { v.currentTime = target; } catch {}
+    refPipLastHardSeekAt = now;
+   } else if (absDrift > 0.14) {
+    // Smooth playbackRate micro-glide avoids keyframe seek stutters
+    applyRefPipRate(v, drift > 0 ? rate * 0.94 : rate * 1.06);
+   } else if (absDrift <= 0.06) {
+    applyRefPipRate(v, rate);
+   }
+  }
+  if (v.paused && !refPipPlayPending) {
+   refPipPlayPending = true;
+   Promise.resolve(v.play?.()).catch(() => {}).finally(() => { refPipPlayPending = false; });
+  }
  } else {
+  refPipPlayPending = false;
+  applyRefPipRate(v, rate);
+  if (forceSeek || (!v.seeking && Math.abs((v.currentTime || 0) - target) > 0.12)) {
+   try { v.currentTime = target; } catch {}
+  }
   // Always pause unconditionally to cancel any pending play() promise
   try { v.pause(); } catch {}
  }
- updateRefPipReadouts();
+
+ if (refPipCalibrating) updateRefPipReadouts();
+ else updateRefPipWaitBadge(v, rawTarget);
 }
 
 function showRefPipError() {
@@ -1186,29 +1361,32 @@ function mountRefPipDOM(host) {
  const q = song();
  const off = getRefPipOffset();
  const offLabel = (off >= 0 ? '+' : '') + off.toFixed(1) + 's';
+ const hasOff = Math.abs(off) >= 0.05;
  const vDur = refPipVideoDuration();
  const sDur = Math.max(1, time());
  const hintText = refPipOriginHintText(off);
  host.innerHTML = `<div class="ref-dock-head">
   <span class="ref-pip-title" id="refPipTitleText">${esc(q?.rehearsalVideo?.name || tr('参考视频'))}</span>
   <div class="ref-pip-btns">
+   <button type="button" class="tiny ref-cal-btn ${refPipCalibrating ? 'selected' : hasOff ? 'has-offset' : ''}" id="refPipCalBtn" data-action="pip-calibrate" aria-expanded="${refPipCalibrating}" title="${esc(tr('校准视频与走台本的对齐卡点'))}">${esc(hasOff ? ui`卡点 ${offLabel}` : tr('校准'))}</button>
    <button type="button" class="tiny" data-action="pip-replace" title="${esc(tr('更换视频'))}">${esc(tr('更换'))}</button>
-   <button type="button" class="tiny" data-action="pip-mute" id="refPipMuteBtn" aria-label="${esc(tr('切换静音'))}"> <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 8H5L10 4V16L5 12H2Z"/><path class="sound-on" d="M13 7Q16 10 13 13M16 4Q21 10 16 16"/><path class="sound-off" d="M13 8L18 13M13 13L18 8"/></svg></button>
+   <button type="button" class="tiny" data-action="pip-mute" id="refPipMuteBtn" aria-label="${esc(tr('切换静音'))}"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 8H5L10 4V16L5 12H2Z"/><path class="sound-on" d="M13 7Q16 10 13 13M16 4Q21 10 16 16"/><path class="sound-off" d="M13 8L18 13M13 13L18 8"/></svg></button>
    <button type="button" class="tiny" data-action="pip-close" aria-label="${esc(tr('关闭'))}">×</button>
   </div>
  </div>
  <div class="ref-pip-stage-box">
-  <video id="refPipPlayer" playsinline ${refPipMuted ? 'muted' : ''} preload="metadata"></video>
+  <video id="refPipPlayer" playsinline ${refPipMuted ? 'muted' : ''} preload="auto"></video>
   <div id="refPipWaitBadge" class="ref-pip-wait hidden" role="status"></div>
  </div>
- <div class="ref-pip-origins">
+ <div id="refPipCalibration" class="ref-pip-origins ${refPipCalibrating ? '' : 'hidden'}">
   <div class="ref-origin-top">
-   <span class="ref-origin-title">${esc(tr('对齐原点'))}</span>
+   <span class="ref-origin-title">${esc(tr('校准卡点'))}</span>
    <strong id="refPipOffsetVal" class="ref-offset-pill">${offLabel}</strong>
    <div class="ref-offset-nudge">
     <button type="button" class="tiny" data-action="pip-off:-0.1">−0.1</button>
     <button type="button" class="tiny" data-action="pip-off:0.1">+0.1</button>
     <button type="button" class="tiny" data-action="pip-off:0">${esc(tr('归零'))}</button>
+    <button type="button" class="tiny gold ref-cal-done" data-action="pip-calibrate-done">${esc(tr('完成'))}</button>
    </div>
   </div>
   <label class="ref-pip-origin-row" title="${esc(tr('自由拖动视频时间，走台本画面保持不动'))}">
@@ -1231,6 +1409,7 @@ function mountRefPipDOM(host) {
  if (player) {
   player.onclick = () => { void play(); };
   player.addEventListener('error', showRefPipError);
+  player.addEventListener('seeked', () => flushRefPipScrubSeek(false));
   player.addEventListener('loadedmetadata', () => {
    updateRefPipReadouts();
    syncRefPipVideo(true);
@@ -1247,15 +1426,14 @@ function mountRefPipDOM(host) {
    if (playing || playStarting || countdownTimer) pause();
    refPipDragging = 'video';
    const vt = Math.max(0, Number(vSlider.value) || 0);
-   const vp = $('#refPipPlayer');
-   if (vp) {
-    try { vp.pause(); vp.currentTime = vt; } catch {}
-   }
    saveRefPipOffset(vt - current);
+   scheduleRefPipScrubSeek(vt);
    updateRefPipReadouts();
   };
   const endV = () => {
    if (refPipDragging !== 'video') return;
+   flushRefPipScrubSeek(true);
+   commitRefPipCalibration({ close: false, notify: false });
    refPipDragging = null;
    updateRefPipReadouts();
   };
@@ -1279,15 +1457,39 @@ function mountRefPipDOM(host) {
    beginS();
    const st = Math.max(0, Number(sSlider.value) || 0);
    saveRefPipOffset(refPipAnchorVideoTime - st);
-   seek(st, { preview: true });
-   updateRefPipReadouts();
+   if (canAnimateUI()) {
+    refPipPendingStageTime = st;
+    setText($('#refPipStageTime'), fmt(st));
+    const off = getRefPipOffset();
+    setText($('#refPipOffsetVal'), (off >= 0 ? '+' : '') + off.toFixed(1) + 's');
+    if (!refPipStageScrubRaf) {
+     refPipStageScrubRaf = requestAnimationFrame(() => {
+      refPipStageScrubRaf = 0;
+      if (refPipPendingStageTime === null) return;
+      const t = refPipPendingStageTime;
+      refPipPendingStageTime = null;
+      seek(t, { preview: true });
+      updateRefPipReadouts();
+     });
+    }
+   } else {
+    seek(st, { preview: true });
+    updateRefPipReadouts();
+   }
   };
   const endS = () => {
    if (refPipDragging !== 'stage') return;
+   if (refPipStageScrubRaf) {
+    cancelAnimationFrame(refPipStageScrubRaf);
+    refPipStageScrubRaf = 0;
+   }
+   const finalT = refPipPendingStageTime !== null ? refPipPendingStageTime : current;
+   refPipPendingStageTime = null;
+   saveRefPipOffset(refPipAnchorVideoTime - finalT);
+   commitRefPipCalibration({ close: false, notify: false });
    refPipDragging = null;
-   seek(current);
+   seek(finalT);
    syncRefPipVideo(true);
-   updateRefPipReadouts();
   };
   sSlider.onpointercancel = sSlider.onlostpointercapture = sSlider.onblur = endS;
   sSlider.onpointerup = endS;
@@ -1313,12 +1515,19 @@ function renderRefPip() {
  const showNow = Boolean(refPipOpen && hasVid && !singing && !songVideoOpen && !reminderOpen && !(typeof showModeOpen !== 'undefined' && showModeOpen));
  if (!showNow) {
   refPipDragging = null;
+  refPipPlayPending = false;
   refPipWasVisible = false;
+  clearRefPipScrubTimers();
   host.classList.add('hidden');
   const existing = $('#refPipPlayer');
   if (existing) try { existing.pause(); } catch {}
   syncStageCompanionLayout();
   return;
+ }
+ const expectedKey = keyPath() + q.rehearsalVideo.file;
+ if (expectedKey !== refPipCalSongKey) {
+  refPipCalSongKey = expectedKey;
+  refPipCalibrating = !isRefPipCalibrated(show(), q);
  }
  syncRefPipDefaultMute();
  host.classList.remove('hidden');
@@ -1333,7 +1542,6 @@ function renderRefPip() {
  }
  updateRefPipReadouts();
 
- const expectedKey = keyPath() + q.rehearsalVideo.file;
  const request = ensureRefPipMedia();
  const generation = refPipLoadGen;
  void request.then(url => {
@@ -1348,7 +1556,7 @@ function renderRefPip() {
   if (player.getAttribute('src') !== url) {
    player.src = url;
    syncRefPipVideo(true);
-  } else {
+  } else if (!playing) {
    syncRefPipVideo();
   }
  }).catch(() => {
@@ -1545,6 +1753,19 @@ function stageExtrasAction(a) {
    refPipOpen = !refPipOpen;
   }
   renderAll();
+  return true;
+ }
+ if (a === 'pip-calibrate') {
+  refPipCalibrating = !refPipCalibrating;
+  if (!refPipCalibrating) commitRefPipCalibration({ close: true, notify: false });
+  else {
+   updateRefPipReadouts();
+   syncStageCompanionLayout();
+  }
+  return true;
+ }
+ if (a === 'pip-calibrate-done') {
+  commitRefPipCalibration({ close: true, notify: true });
   return true;
  }
  if (a === 'pip-replace') {

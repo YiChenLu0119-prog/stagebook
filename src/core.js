@@ -755,7 +755,8 @@
     if(!video||typeof video.name!=='string'||!safePath(video.file)||!Object.hasOwn(rehearsalVideoMimes,video.mimeType)||
        ![video.width,video.height].every(n=>Number.isInteger(n)&&n>0)||
        Math.max(video.width,video.height)>1920||Math.min(video.width,video.height)>1080||
-       !Number.isSafeInteger(video.bytes)||video.bytes<=0||!finite(video.duration)||video.duration<=0)
+       !Number.isSafeInteger(video.bytes)||video.bytes<=0||!finite(video.duration)||video.duration<=0||
+       (video.syncOffset!==undefined&&(!finite(video.syncOffset)||Math.abs(video.syncOffset)>3600)))
       throw Error(tr('曲目排练视频的路径、格式、尺寸或时长无效。'));
   }
   function checkLightingSketches(strokes){

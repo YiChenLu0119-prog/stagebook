@@ -1346,7 +1346,7 @@ final class StagebookSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    private func parseByteRange(_ header: String, total: Int64) -> (start: Int64, end: Int64)? {
+    private func parseByteRange(_ header: String, total: Int64) -> (start: Int64, end: Int64, openEnded: Bool)? {
         let trimmed = header.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.lowercased().hasPrefix("bytes=") else { return nil }
         let spec = String(trimmed.dropFirst(6)).split(separator: ",").first.map(String.init) ?? ""
@@ -1357,14 +1357,14 @@ final class StagebookSchemeHandler: NSObject, WKURLSchemeHandler {
         if startStr.isEmpty {
             guard let suffix = Int64(endStr), suffix > 0 else { return nil }
             let start = max(Int64(0), total - suffix)
-            return (start, total - 1)
+            return (start, total - 1, false)
         }
         guard let start = Int64(startStr), start >= 0, start < total else { return nil }
         if endStr.isEmpty {
-            return (start, total - 1)
+            return (start, total - 1, true)
         }
         guard let reqEnd = Int64(endStr), reqEnd >= start else { return nil }
-        return (start, min(reqEnd, total - 1))
+        return (start, min(reqEnd, total - 1), false)
     }
 
     private func serveAsset(url: URL, request: URLRequest, task: WKURLSchemeTask) {
@@ -1398,14 +1398,19 @@ final class StagebookSchemeHandler: NSObject, WKURLSchemeHandler {
             var headers: [String: String] = [
                 "Content-Type": mime,
                 "Accept-Ranges": "bytes",
-                "Cache-Control": "no-cache"
+                "Cache-Control": mime.hasPrefix("video/") || mime.hasPrefix("audio/") ? "private, max-age=3600" : "no-cache"
             ]
 
             if let rangeHeader = rangeHeader, total > 0 {
                 if let parsed = self.parseByteRange(rangeHeader, total: total) {
                     statusCode = 206
                     start = parsed.start
-                    end = parsed.end
+                    // Cap open-ended video Range windows to 4 MiB so AVFoundation buffers on-demand without flooding the main thread
+                    if parsed.openEnded && mime.hasPrefix("video/") {
+                        end = min(parsed.end, start + 4 * 1024 * 1024 - 1)
+                    } else {
+                        end = parsed.end
+                    }
                     headers["Content-Range"] = "bytes \(start)-\(end)/\(total)"
                     headers["Content-Length"] = String(end - start + 1)
                 } else {
@@ -1454,7 +1459,7 @@ final class StagebookSchemeHandler: NSObject, WKURLSchemeHandler {
             do {
                 try fh.seek(toOffset: UInt64(start))
                 var remaining = end - start + 1
-                let chunkSize = 512 * 1024
+                let chunkSize = mime.hasPrefix("video/") ? 1024 * 1024 : 512 * 1024
                 while remaining > 0 {
                     if self.isCancelled(task) { return }
                     let toRead = Int(min(Int64(chunkSize), remaining))

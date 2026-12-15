@@ -2327,5 +2327,10 @@
   "已导出可打印 HTML 台本，浏览器打开即可打印 PDF。": "Script exported. Open it in a browser to print or save as PDF.",
   "拖动平移舞台": "Drag to pan the stage",
   "缩小视图": "Zoom out",
-  "放大视图": "Zoom in"
+  "放大视图": "Zoom in",
+  "校准": "Sync",
+  "卡点 {0}": "Sync {0}",
+  "校准卡点": "Sync point",
+  "校准视频与走台本的对齐卡点": "Calibrate the fixed sync point between video and stage",
+  "已保存视频卡点。": "Saved fixed video sync point."
 }

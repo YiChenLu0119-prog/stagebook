@@ -426,6 +426,46 @@ const { createApp } = require('./app-harness.cjs');
  h.api.seek(15);
  run('syncRefPipVideo(true)');
  assert(pipPlayer._pauses > priorPauses, 'syncRefPipVideo unconditionally calls pause() when Stagebook is paused');
+
+ // Fixed per-song calibration setting & collapsible sliders
+ assert.equal(run('refPipCalibrating'), true, 'Uncalibrated video starts with calibration sliders open');
+ assert.equal(q().rehearsalVideo.syncOffset, -10, 'Calibration offset persists as a fixed per-song setting');
+ assert.equal(C.checkStructure(h.api.state().lib), h.api.state().lib, 'Schema validates persisted rehearsalVideo.syncOffset');
+ const badOffLib = C.clone(h.api.state().lib);
+ badOffLib.shows[0].songs[0].rehearsalVideo.syncOffset = 9999;
+ assert.throws(() => C.checkStructure(badOffLib), 'Out-of-range syncOffset rejected by schema');
+ await h.api.action('pip-calibrate-done');
+ assert.equal(run('refPipCalibrating'), false, 'Finishing calibration collapses the two sliders');
+ assert(h.$('#refPipCalibration').classList.contains('hidden'), 'Calibration drawer stays hidden after finishing');
+ assert(h.$('#refPipCalBtn').textContent.includes('-10.0s'), 'Header badge shows fixed sync point when collapsed');
+ // Closing and re-opening a calibrated video keeps sliders collapsed
+ await h.api.action('pip-close');
+ run('refPipCalSongKey = "";');
+ await h.api.action('pip-toggle');
+ assert.equal(run('refPipCalibrating'), false, 'Re-opening calibrated video keeps sliders collapsed');
+ // Re-open calibration anytime via header button
+ await h.api.action('pip-calibrate');
+ assert.equal(run('refPipCalibrating'), true, 'Clicking sync badge re-opens calibration sliders on demand');
+ await h.api.action('pip-calibrate-done');
+
+ // Smooth playback sync: small/medium drift uses playbackRate glide instead of hard-seeking every tick!
+ run('setRefPipOffset(0)');
+ h.api.seek(10);
+ pipPlayer.readyState = 4;
+ pipPlayer.seeking = false;
+ pipPlayer.playbackRate = 1;
+ pipPlayer.currentTime = 10.35; // 0.35s ahead -> should gently slow rate to 0.94 WITHOUT hard seeking!
+ run('playing = true; refPipLastHardSeekAt = performance.now(); syncRefPipVideo(false);');
+ assert.equal(pipPlayer.currentTime, 10.35, 'Moderate drift uses smooth rate glide without hard seek stutter');
+ assert(pipPlayer.playbackRate < 1, 'Ahead video gently slows playbackRate to glide back in sync');
+ // Active seeking blocks redundant seek storms even on larger drift
+ pipPlayer.seeking = true;
+ pipPlayer.currentTime = 15.0;
+ run('refPipLastHardSeekAt = 0; syncRefPipVideo(false);');
+ assert.equal(pipPlayer.currentTime, 15.0, 'In-flight seeking is never interrupted by redundant sync seeks');
+ pipPlayer.seeking = false;
+ run('playing = false; syncRefPipVideo(false);');
+
  vSlider.onpointerdown();
  vSlider.onpointercancel();
  assert.equal(run('refPipDragging'),null,'Cancelled video slider releases sync');
@@ -443,7 +483,8 @@ const { createApp } = require('./app-harness.cjs');
   h.api.setInterfaceLanguage(lang);
   h.api.select();
   q().rehearsalVideo = { name: 'demo.mp4', file: 'assets/demo.mp4', mimeType: 'video/mp4', width: 1280, height: 720, bytes: 1024, duration: 90 };
-  run('refPipOpen = true; setRefPipOffset(12.5); setRefPipOffset(-8.5); setRefPipOffset(0);');
+  run('refPipOpen = true; refPipCalibrating = true; setRefPipOffset(12.5); setRefPipOffset(-8.5); setRefPipOffset(0);');
+  await h.api.action('pip-calibrate-done');
   h.api.renderAll();
   run('refPipOpen = false; delete song().rehearsalVideo;');
   h.api.renderAll();

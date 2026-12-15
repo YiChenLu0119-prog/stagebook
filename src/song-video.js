@@ -215,6 +215,7 @@ async function importSongVideo(file,target){
   },false);
   if(target.openPip&&q===song()&&typeof refPipOpen!=='undefined'){
    if(typeof releaseRefPipUrl==='function')releaseRefPipUrl();
+   if(typeof resetRefPipCalibrationForSong==='function')resetRefPipCalibrationForSong(s,q);
    if(songVideoOpen)leaveSongVideo();
    refPipOpen=true;
   }
@@ -264,12 +265,38 @@ $('#songVideoLyricJump')?.addEventListener('change',e=>{
 for(const [edge,selector] of [['start','#songVideoStart'],['end','#songVideoEnd']]){
  $(selector).addEventListener('change',e=>setSongVideoPoint(edge,parsePlaybackTime(e.target.value)));
 }
-$('#songVideoSeek').addEventListener('pointerdown',()=>songVideoPlayer.pause());
+let songVideoPendingSeek=null,songVideoLastScrubAt=0,songVideoScrubTimer=0;
+function flushSongVideoScrub(force=false){
+ if(songVideoPendingSeek===null)return;
+ if(!force&&songVideoPlayer.seeking)return;
+ const at=songVideoPendingSeek;
+ songVideoPendingSeek=null;
+ clearTimeout(songVideoScrubTimer);songVideoScrubTimer=0;
+ songVideoLastScrubAt=performance.now();
+ songVideoPlayer.currentTime=at;
+ updateSongVideoTransport();
+}
+$('#songVideoSeek').addEventListener('pointerdown',()=>{songVideoPlayer.pause();});
 $('#songVideoSeek').addEventListener('input',e=>{
  if(!songVideoSource?.ready)return;
  const at=Number(e.target.value);
- songVideoPlayer.pause();songVideoPlayer.currentTime=at;updateSongVideoTransport();
+ songVideoPlayer.pause();
+ const now=performance.now();
+ if(!songVideoPlayer.seeking&&(!(typeof canAnimateUI==='function'&&canAnimateUI())||now-songVideoLastScrubAt>=55)){
+  songVideoPendingSeek=null;
+  clearTimeout(songVideoScrubTimer);songVideoScrubTimer=0;
+  songVideoLastScrubAt=now;
+  songVideoPlayer.currentTime=at;
+  updateSongVideoTransport();
+ }else{
+  songVideoPendingSeek=at;
+  setText($('#songVideoClock'),fmt(at)+' / '+fmt(songVideoDuration()));
+  if(!songVideoScrubTimer)songVideoScrubTimer=setTimeout(()=>flushSongVideoScrub(false),65);
+ }
 });
+$('#songVideoSeek').addEventListener('change',()=>flushSongVideoScrub(true));
+$('#songVideoSeek').addEventListener('pointerup',()=>flushSongVideoScrub(true));
+songVideoPlayer.addEventListener('seeked',()=>flushSongVideoScrub(false));
 songVideoPlayer.addEventListener('click',()=>void toggleSongVideo());
 songVideoPlayer.addEventListener('loadedmetadata',()=>{
  if(!songVideoSource)return;
