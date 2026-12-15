@@ -145,3 +145,23 @@
 #inspector .inspector-fold > summary::-webkit-details-marker { display: none; }
 .inspector-inline-actions { margin-top: 8px; }
 .inspector-inline-actions > button { color: var(--muted); }
+
+/* Keep the action, note and timing within the first screen on laptops. */
+#inspector .movement-summary,#inspector .pace-badge:is(.pace-normal,.pace-slow){
+ background:none;border:0;margin:4px 0;padding:3px 0;gap:3px
+}
+#inspector .movement-summary{color:var(--muted)}
+#inspector .human-inspector-title{padding-bottom:4px;margin-bottom:5px;border:none}
+#inspector .inspector-pose-box{background:none;border:0;border-top:1px solid var(--hairline);border-radius:0;padding:10px 0 4px}
+#inspector .route-choice{gap:4px}
+#inspector .inspector-movement>.route-choice{margin-bottom:4px}
+#inspector .inspector-fold>summary{margin-inline:0;padding-inline:1px}
+@media(min-width:900px){
+ #inspector>.field{margin:8px 0 12px}
+ #inspector .field>span{margin-bottom:5px;font-size:12px}
+ #inspector .field :is(input,select){min-height:34px;padding-block:6px}
+ #inspector .inspector-blocking-note textarea{height:78px;min-height:65px}
+ #inspector .inspector-step-timing:has(.two>.field:only-child){display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+ #inspector .inspector-step-timing .two:has(>.field:only-child){grid-template-columns:minmax(0,1fr);max-width:47%}
+ #inspector .inspector-step-timing .smallcheck{min-height:36px;margin-block:0 4px}
+}

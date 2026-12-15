@@ -41,7 +41,7 @@ function chooseStep(id,phase='end',keepSelection=true,keepTime=false){
 }
 function renderEditorBar(){
  const e=selectedEvent(),list=C.events(song()),index=list.findIndex(x=>x.cue.id===selectedCue);
- $('#entityPicker').parentElement.classList.toggle('hidden',rehearsal);
+ $('#entityPicker').parentElement.classList.toggle('hidden',rehearsal||['stage','anchor','backstage','wall','show','song-settings'].includes(inspect.type));
  $('#entityPicker').innerHTML=tr('<option value="">选择角色或道具…</option>')+activeEntities().map(en=>`<option value="${esc(en.id)}" ${selected.length===1&&selected[0]===en.id?'selected':''}>${esc(en.label)} · ${esc(en.name)}</option>`).join('');
  $('#editStepBar').classList.toggle('rehearsal-controls',rehearsal);
  $('#stepPicker').innerHTML=tr('<option value="">起始站位 · 走台开始前</option>')+list.map((x,i)=>`<option value="${esc(x.cue.id)}" ${tool!=='initial'&&x.cue.id===selectedCue?'selected':''}>${String(i+1).padStart(2,'0')} · ${esc(x.cue.title)}</option>`).join('');

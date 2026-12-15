@@ -215,6 +215,7 @@ async function importSongVideo(file,target){
   },false);
   if(target.openPip&&q===song()&&typeof refPipOpen!=='undefined'){
    if(typeof releaseRefPipUrl==='function')releaseRefPipUrl();
+   if(songVideoOpen)leaveSongVideo();
    refPipOpen=true;
   }
   toast(tr('排练视频已添加，保存演出包时会一起带走。'));

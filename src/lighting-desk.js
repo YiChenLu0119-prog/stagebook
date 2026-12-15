@@ -166,7 +166,14 @@ function renderReminderLightingControls() {
   ${readout}
  </div>`;
  if (nextHTML !== reminderLightingBarHTML) {
+  // Fade values change during playback. Keep keyboard focus and the preset scroll position.
+  const strip = bar.querySelector?.('.lx-preset-row');
+  const scroll = strip?.scrollLeft || 0;
+  const focus = bar.contains?.(document.activeElement) && document.activeElement?.dataset?.action;
   bar.innerHTML = nextHTML;
+  const row = bar.querySelector?.('.lx-preset-row');
+  if (row) row.scrollLeft = scroll;
+  if (focus) [...bar.querySelectorAll('[data-action]')].find(b => b.dataset.action === focus)?.focus({preventScroll:true});
   reminderLightingBarHTML = nextHTML;
  }
 }

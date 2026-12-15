@@ -31,6 +31,87 @@ function cancelStage25DAnim() {
 // 1. High-FPS Universal 2.5D Pinhole Projection & SVG Renderer
 // =========================================================================
 
+// The SVG viewBox is in camera coordinates. Production coordinates stay untouched.
+let stagePan = { x: 0, y: 0 };
+let stagePanGesture = null;
+function stageCamera(stage, {width, height} = stageViewBounds(stage)) {
+ const w = rotation % 180 ? height : width, h = rotation % 180 ? width : height;
+ const b = C.stageBounds(stage);
+ const floor = [...C.flatten(stage.boundary), ...stage.backstage.flatMap(z => z.points)];
+ const walls = stage.walls.flatMap(wall => wall.points);
+ const aud = stage25DAudiencePoint(stage, b);
+ return progress => {
+  let width = w, height = h;
+  if (progress > 0) {
+   const pr = stage25DParams(stage, progress, b);
+   // Rotate and fit the wings as well as the floor, wall tops and apron.
+   width = height = 0;
+   function include(pos, z, pad) {
+    const p = project25DWith(pos.x, pos.y, z, pr);
+    width = Math.max(width, 2 * (Math.abs(p.x) + pad));
+    height = Math.max(height, 2 * (Math.abs(p.y) + pad));
+   }
+   for (const pos of floor) include(pos, 0, 10);
+   for (const pos of walls) include(pos, 22 * progress, 6);
+   include(aud, -6.5 * progress, 10);
+   width = w + (width - w) * progress;
+   height = h + (height - h) * progress;
+  }
+  return [width / zoom, height / zoom];
+ };
+}
+
+function setStageViewport(svg, vw, vh, progress) {
+ const limit = (v, span) => Math.sign(v) * Math.min(Math.abs(v), Math.max(0, zoom - 1) * span / 2);
+ const x = limit(stagePan.x, vw), y = limit(stagePan.y, vh);
+ svg.setAttribute('viewBox', `${x - vw / 2} ${y - vh / 2} ${vw} ${vh}`);
+ // Cover the letterbox area too, even in a wide window or while panning.
+ svg.style.backgroundColor = progress ? `rgba(20,17,16,${progress * .96})` : '';
+}
+
+function zoomStage(factor, clientX, clientY) {
+ if (drag || stagePanGesture) return;
+ const svg = $('#stage'), old = zoom;
+ zoom = factor === 0 ? 1 : Math.max(.5, Math.min(3, old * factor));
+ if (zoom <= 1) stagePan = { x: 0, y: 0 };
+ else if (Number.isFinite(clientX) && svg.getScreenCTM?.()) {
+  const cursor = new DOMPoint(clientX, clientY).matrixTransform(svg.getScreenCTM().inverse());
+  stagePan.x += (cursor.x - stagePan.x) * (1 - old / zoom);
+  stagePan.y += (cursor.y - stagePan.y) * (1 - old / zoom);
+ }
+ renderStage();
+}
+
+function beginStagePan(event) {
+ const svg = $('#stage');
+ const [x,y,w,h] = svg.getAttribute('viewBox').split(' ').map(Number);
+ stagePanGesture = {id:event.pointerId, x:x+w/2, y:y+h/2, w, h, startX:event.clientX, startY:event.clientY, scale:svg.getScreenCTM().a};
+ svg.setPointerCapture(event.pointerId);
+ svg.classList.add('panning');
+ event.preventDefault();
+}
+
+function moveStagePan(event) {
+ const g = stagePanGesture;
+ if (!g || g.id !== event.pointerId) return;
+ stagePan.x = g.x - (event.clientX - g.startX) / g.scale;
+ stagePan.y = g.y - (event.clientY - g.startY) / g.scale;
+ setStageViewport($('#stage'), g.w, g.h, stage25DProgress);
+}
+
+function endStagePan(event) {
+ if (!stagePanGesture || stagePanGesture.id !== event.pointerId) return;
+ stagePanGesture = null;
+ $('#stage').classList.remove('panning');
+}
+
+$('#stage').addEventListener('lostpointercapture', endStagePan);
+$('#stage').addEventListener('wheel', event => {
+ if (!event.metaKey && !event.ctrlKey) return;
+ event.preventDefault();
+ zoomStage(Math.exp(Math.max(-.5, Math.min(.5, -event.deltaY * .01))), event.clientX, event.clientY);
+}, {passive:false});
+
 function stage25DParams(stage, progress = 1, cachedBounds = null) {
  const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 1));
  const b = cachedBounds || C.stageBounds(stage);
@@ -157,7 +238,7 @@ function simplifyFlatPoly(pts, maxPts = 52) {
 }
 
 // Build static scene snapshot once before an animated 2D <-> 2.5D transition so rAF updates SVG attributes in-place (zero innerHTML churn!)
-function buildStage25DAnimSession(s, q, visualScale, vw, vh) {
+function buildStage25DAnimSession(s, q, visualScale) {
  const svg = $('#stage');
  const stage = s.stage;
  const b = C.stageBounds(stage);
@@ -258,7 +339,7 @@ function buildStage25DAnimSession(s, q, visualScale, vw, vh) {
    kind: 'actor', depth: project25DWith(pos.x, pos.y, 0, prEnd).depth + 0.05,
    ent, pos, maxZ: poseHeights[pose] || 16, col: safeColor(ent.color),
    chosen: selected.includes(ent.id), highlight: rehearsal && focusActor === ent.id,
-   dim: rehearsal && focusActor !== ent.id, headGlyph, showName: showNamePill || !item.crowded, showNamePill
+   dim: rehearsal && focusActor !== ent.id, headGlyph, showName: showNamePill || pose !== 'standing', showNamePill
   });
  }
 
@@ -278,7 +359,6 @@ function buildStage25DAnimSession(s, q, visualScale, vw, vh) {
  // Mount lightweight SVG DOM skeleton ONCE (no feDropShadow filter!)
  const lineCol = hasLx ? '#ffffff1a' : '#8c7a5534';
  let html = `<defs><clipPath id="stage25DFloorClip"><path id="a25Clip" d=""/></clipPath></defs><g id="scene25d">`;
- html += `<rect id="a25Bg" x="${-vw}" y="${-vh}" width="${vw * 2}" height="${vh * 2}" fill="#141110" opacity="0" pointer-events="none"/>`;
  wings.forEach((_, i) => { html += `<path id="a25Wing${i}" fill="#26201b" stroke="#665848" stroke-width=".45" stroke-dasharray="1.4 1.2"/>`; });
  lips.forEach((_, i) => { html += `<path id="a25Lip${i}" fill="#1c1512" stroke="#5b4938" stroke-width=".35"/>`; });
  html += `<path id="a25Floor" fill="${hasLx ? '#241b17' : '#e6ddc9'}" stroke="#9b8359" stroke-width=".75" data-obj="stage"/>`;
@@ -312,7 +392,7 @@ function buildStage25DAnimSession(s, q, visualScale, vw, vh) {
    html += `<rect id="a25Ab${i}" fill="${it.col}" stroke="#1a141280" stroke-width=".4"/>`;
    html += `<circle id="a25Ah${i}" fill="${it.col}" stroke="#fffae8" stroke-width=".48"/>`;
    html += `<text id="a25Ag${i}" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-weight="700" pointer-events="none">${esc(it.headGlyph)}</text>`;
-   if (it.showName) html += `<text id="a25An${i}" text-anchor="middle" dominant-baseline="middle" fill="${it.showNamePill ? '#ffefc4' : '#f2ece2cc'}" stroke="#120e0ecc" paint-order="stroke" font-weight="${it.showNamePill ? 700 : 500}" pointer-events="none">${esc(it.ent.name)}</text>`;
+   if (it.showName) html += `<text id="a25An${i}" text-anchor="middle" dominant-baseline="middle" fill="#211b14" stroke="#fff5df" paint-order="stroke" font-weight="${it.showNamePill ? 700 : 500}" pointer-events="none">${esc(it.ent.name)}</text>`;
    html += `</g>`;
   } else if (it.kind === 'hand') {
    html += `<g data-prop-badge="${esc(it.en.id)}" class="object-control"><circle id="a25Hc${i}" fill="${it.col}" stroke="#fff7df" stroke-width=".4"/><text id="a25Ht${i}" text-anchor="middle" dominant-baseline="middle" fill="#fff" pointer-events="none">${esc(it.en.icon || it.en.label || '✦')}</text></g>`;
@@ -325,7 +405,7 @@ function buildStage25DAnimSession(s, q, visualScale, vw, vh) {
  // Cache direct DOM handles once (zero querySelector inside rAF!)
  const byId = id => svg.querySelector('#' + id);
  const refs = {
-  bg: byId('a25Bg'), clip: byId('a25Clip'), floor: byId('a25Floor'), cl: byId('a25Cl'),
+  clip: byId('a25Clip'), floor: byId('a25Floor'), cl: byId('a25Cl'),
   lxVeil: byId('a25LxVeil'), lxFoh: byId('a25LxFoh'), lxSpot: byId('a25LxSpot'),
   aud: byId('a25Aud'),
   wings: wings.map((_, i) => byId('a25Wing' + i)),
@@ -349,7 +429,6 @@ function buildStage25DAnimSession(s, q, visualScale, vw, vh) {
   const wallH = 22 * p;
   const fp = poly25DFlatWith(flatBound, 0, pr);
 
-  if (refs.bg) refs.bg.setAttribute('opacity', (p * 0.96).toFixed(3));
   if (refs.clip) refs.clip.setAttribute('d', fp);
   if (refs.floor) refs.floor.setAttribute('d', fp);
   if (refs.lxVeil) refs.lxVeil.setAttribute('d', fp);
@@ -435,8 +514,9 @@ function buildStage25DAnimSession(s, q, visualScale, vw, vh) {
      r.lbl.setAttribute('font-size', (2.6 * topC.s).toFixed(2));
     }
    } else if (it.kind === 'actor') {
-    const foot = project25DWith(it.pos.x, it.pos.y, 0, pr);
-    const head = project25DWith(it.pos.x, it.pos.y, it.maxZ * p, pr);
+    const pos = playing ? C.visualPosition(q, it.ent.id, current) || it.pos : it.pos;
+    const foot = project25DWith(pos.x, pos.y, 0, pr);
+    const head = project25DWith(pos.x, pos.y, it.maxZ * p, pr);
     const rFoot = Math.max(2.6, 4.4 * foot.s);
     const rHead = Math.max(2.6, (3.7 * p + 4.0 * (1 - p)) * head.s);
     const bodyW = rHead * 1.38;
@@ -478,7 +558,7 @@ function buildStage25DAnimSession(s, q, visualScale, vw, vh) {
      r.glyph.setAttribute('font-size', Math.min(rHead * 0.95, rHead * 3.1 / (it.headGlyph.length || 1)).toFixed(2));
     }
     if (r.name) {
-     const fs = Math.max(1.9, Math.min(2.8, 2.5 * head.s));
+     const fs = Math.max(2.4, Math.min(4.2, 11 / visualScale));
      r.name.setAttribute('x', head.x.toFixed(1));
      r.name.setAttribute('y', (head.y - rHead - fs * 0.95).toFixed(1));
      r.name.setAttribute('font-size', fs.toFixed(2));
@@ -529,19 +609,20 @@ function setStageView25D(next) {
  }
 
  // Compute viewport metrics once and build reusable SVG DOM session for zero-churn 60/120fps motion
- const { width, height } = stageViewBounds(s.stage);
- const vw = (rotation % 180 ? height : width) / zoom;
- const vh = (rotation % 180 ? width : height) / zoom;
+ const camera = stageCamera(s.stage);
+ const [vw, vh] = camera(start);
  const visualScale = Math.max(0.2, Math.min(svg.clientWidth / vw, svg.clientHeight / vh));
- svg.setAttribute('viewBox', `${-vw / 2} ${-vh / 2} ${vw} ${vh}`);
- const updateFrame = buildStage25DAnimSession(s, q, visualScale, vw, vh);
+ setStageViewport(svg, vw, vh, start);
+ const updateFrame = buildStage25DAnimSession(s, q, visualScale);
  updateFrame(start);
 
- const duration = 300;
+ const duration = Math.max(100, 235 * Math.abs(end - start));
  const t0 = performance.now();
  const step = now => {
   const u = Math.min(1, Math.max(0, (now - t0) / duration));
   stage25DProgress = start + (end - start) * easeOutCubic(u);
+  const [w, h] = camera(stage25DProgress);
+  setStageViewport(svg, w, h, stage25DProgress);
   updateFrame(stage25DProgress);
   if (u < 1) {
    stage25DAnimFrame = requestAnimationFrame(step);
@@ -571,12 +652,11 @@ function renderStage25DHTML(s, q, visualScale, vw, vh, progress = 1) {
 
  const floorPath = poly25DFlatWith(flatBound, 0, pr);
  let html = `<defs><clipPath id="stage25DFloorClip"><path d="${floorPath}"/></clipPath></defs><g id="scene25d">`;
- html += `<rect x="${-vw}" y="${-vh}" width="${vw * 2}" height="${vh * 2}" fill="#141110" opacity="${(p * 0.96).toFixed(3)}" pointer-events="none"/>`;
 
  for (const z of stage.backstage || []) {
   const pts = simplifyFlatPoly(C.flatten(z.points, true), 28);
   if (pts.length < 3) continue;
-  html += `<path d="${poly25DFlatWith(pts, 0, pr)}" fill="#26201b" stroke="#665848" stroke-width=".45" stroke-dasharray="1.4 1.2" opacity="${(0.55 + 0.25 * p).toFixed(2)}"/>`;
+  html += `<path d="${poly25DFlatWith(pts, 0, pr)}" data-obj="backstage" data-id="${esc(z.id)}" fill="#26201b" stroke="#665848" stroke-width=".45" stroke-dasharray="1.4 1.2" opacity="${(0.55 + 0.25 * p).toFixed(2)}"/>`;
  }
 
  if (lipH > 0.15) {
@@ -640,7 +720,7 @@ function renderStage25DHTML(s, q, visualScale, vw, vh, progress = 1) {
   for (let i = 1; i < pts.length; i++) {
    const a = pts[i - 1], c = pts[i];
    if (wallH > 0.4) {
-    html += `<path d="${quad25DWith(a.x, a.y, c.x, c.y, 0, wallH, pr)}" fill="#3d3128cc" stroke="#9e825a88" stroke-width=".4"/>`;
+    html += `<path d="${quad25DWith(a.x, a.y, c.x, c.y, 0, wallH, pr)}" data-obj="wall" data-id="${esc(w.id)}" fill="#3d3128cc" stroke="#9e825a88" stroke-width=".4"/>`;
    } else {
     const pa = project25DWith(a.x, a.y, 0, pr), pc = project25DWith(c.x, c.y, 0, pr);
     html += `<line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pc.x.toFixed(1)}" y2="${pc.y.toFixed(1)}" stroke="#5e503b" stroke-width="1.4" stroke-linecap="round"/>`;
@@ -661,7 +741,7 @@ function renderStage25DHTML(s, q, visualScale, vw, vh, progress = 1) {
     const ent = entity(m.entityId);
     if (!ent) continue;
     const dim = rehearsal ? m.entityId !== focusActor : selected.length > 0 && !selected.includes(m.entityId);
-    html += `<path d="${path25DFlatWith(C.flatten(m.points), 0.3 * p, pr)}" fill="none" stroke="${safeColor(ent.color)}" stroke-width="${dim ? .45 : .85}" stroke-dasharray="1.8 1.2" opacity="${dim ? .22 : .85}" pointer-events="none"/>`;
+    html += `<path d="${path25DFlatWith(C.flatten(m.points), 0.3 * p, pr)}" fill="none" stroke="${safeColor(ent.color)}" stroke-width="${dim ? .45 : .85}" stroke-dasharray="1.8 1.2" opacity="${dim ? .22 : .85}" data-obj="move" data-id="${esc(m.id)}"/>`;
    }
   }
  }
@@ -728,9 +808,9 @@ function renderStage25DHTML(s, q, visualScale, vw, vh, progress = 1) {
     if (bodyH > 0.6) out += `<rect x="${(head.x - bodyW / 2).toFixed(1)}" y="${bodyTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bodyH.toFixed(1)}" rx="${(bodyW / 2).toFixed(1)}" fill="${col}" stroke="#1a141280" stroke-width=".4"/>`;
     out += `<circle cx="${head.x.toFixed(1)}" cy="${head.y.toFixed(1)}" r="${rHead.toFixed(1)}" fill="${col}" stroke="#fffae8" stroke-width=".48"/>`;
     out += `<text x="${head.x.toFixed(1)}" y="${(head.y + 0.1).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-size="${Math.min(rHead * 0.95, rHead * 3.1 / (headGlyph.length || 1)).toFixed(2)}" font-weight="700" pointer-events="none">${esc(headGlyph)}</text>`;
-    if (showNamePill || !item.crowded) {
-     const fs = Math.max(1.9, Math.min(2.8, 2.5 * head.s));
-     out += `<text x="${head.x.toFixed(1)}" y="${(head.y - rHead - fs * 0.95).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${showNamePill ? '#ffefc4' : '#f2ece2cc'}" stroke="#120e0ecc" stroke-width="${(fs * 0.32).toFixed(2)}" paint-order="stroke" font-size="${fs.toFixed(2)}" font-weight="${showNamePill ? 700 : 500}" pointer-events="none">${esc(ent.name)}</text>`;
+    if (showNamePill || pose !== 'standing') {
+     const fs = Math.max(2.4, Math.min(4.2, 11 / visualScale));
+     out += `<text x="${head.x.toFixed(1)}" y="${(head.y - rHead - fs * 0.95).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#211b14" stroke="#fff5df" stroke-width="${(fs * 0.32).toFixed(2)}" paint-order="stroke" font-size="${fs.toFixed(2)}" font-weight="${showNamePill ? 700 : 500}" pointer-events="none">${esc(ent.name)}</text>`;
     }
     return out + `</g>`;
    }
@@ -755,6 +835,7 @@ function renderStage25DHTML(s, q, visualScale, vw, vh, progress = 1) {
 
  drawQueue.sort((a, c) => a.depth - c.depth);
  for (const item of drawQueue) html += item.render();
+ html += stageRouteControls(visualScale, pr);
 
  if (hasLx && !lx.isBlackout && lx.spot > 0.01 && lx.spotPos && p > 0.12) {
   const rig = stage25DRigPoint(stage, b, lx.spotPos);
@@ -918,6 +999,13 @@ function syncRefPipDefaultMute() {
 
 function releaseRefPipUrl() {
  refPipLoadGen++;
+ refPipDragging = null;
+ const player = $('#refPipPlayer');
+ if (player?.getAttribute?.('src')) {
+  player.pause();
+  player.removeAttribute('src');
+  player.load();
+ }
  refPipMuteManual = false;
  if (refPipUrl && refPipUrl.startsWith('blob:')) {
   try { URL.revokeObjectURL(refPipUrl); } catch {}
@@ -999,7 +1087,7 @@ function updateRefPipReadouts() {
 
  setText($('#refPipTitleText'), q?.rehearsalVideo?.name || tr('参考视频'));
  setText($('#refPipOffsetVal'), offLabel);
- setText($('#refPipMuteBtn'), refPipMuted ? '🔇' : '🔊');
+ $('#refPipMuteBtn')?.setAttribute('aria-pressed', String(refPipMuted));
 
  const hintEl = $('#refPipOriginHint');
  const hintText = refPipOriginHintText(off);
@@ -1024,6 +1112,7 @@ function updateRefPipReadouts() {
 
  const waitBadge = $('#refPipWaitBadge');
  if (waitBadge) {
+  if (v?.error) { showRefPipError(); return; }
   if (refPipDragging === null && rawTarget < -0.05) {
    setText(waitBadge, ui`视频将在 ${Math.abs(rawTarget).toFixed(1)}s 后同步开始`);
    waitBadge.classList.remove('hidden');
@@ -1037,13 +1126,13 @@ function updateRefPipReadouts() {
 }
 
 function updateRefPipTransport() {
- if (!refPipOpen || !refPipMounted || !song()?.rehearsalVideo) return;
+ if (!refPipWasVisible || !refPipMounted || playing) return;
  updateRefPipReadouts();
 }
 
 function syncRefPipVideo(forceSeek = false) {
  const v = $('#refPipPlayer');
- if (!v || !refPipOpen || !song()?.rehearsalVideo) return;
+ if (!v || !refPipOpen || !song()?.rehearsalVideo || !refPipWasVisible) return;
  v.muted = refPipMuted;
  v.playbackRate = rate;
 
@@ -1086,6 +1175,13 @@ function syncRefPipVideo(forceSeek = false) {
  updateRefPipReadouts();
 }
 
+function showRefPipError() {
+ const badge = $('#refPipWaitBadge');
+ if (!badge) return;
+ setText(badge, tr('请重新连接排练视频'));
+ badge.classList.remove('hidden');
+}
+
 function mountRefPipDOM(host) {
  const q = song();
  const off = getRefPipOffset();
@@ -1097,7 +1193,7 @@ function mountRefPipDOM(host) {
   <span class="ref-pip-title" id="refPipTitleText">${esc(q?.rehearsalVideo?.name || tr('参考视频'))}</span>
   <div class="ref-pip-btns">
    <button type="button" class="tiny" data-action="pip-replace" title="${esc(tr('更换视频'))}">${esc(tr('更换'))}</button>
-   <button type="button" class="tiny" data-action="pip-mute" id="refPipMuteBtn" aria-label="${esc(tr('切换静音'))}">${refPipMuted ? '🔇' : '🔊'}</button>
+   <button type="button" class="tiny" data-action="pip-mute" id="refPipMuteBtn" aria-label="${esc(tr('切换静音'))}"> <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 8H5L10 4V16L5 12H2Z"/><path class="sound-on" d="M13 7Q16 10 13 13M16 4Q21 10 16 16"/><path class="sound-off" d="M13 8L18 13M13 13L18 8"/></svg></button>
    <button type="button" class="tiny" data-action="pip-close" aria-label="${esc(tr('关闭'))}">×</button>
   </div>
  </div>
@@ -1117,12 +1213,12 @@ function mountRefPipDOM(host) {
   </div>
   <label class="ref-pip-origin-row" title="${esc(tr('自由拖动视频时间，走台本画面保持不动'))}">
    <span class="ref-pip-origin-lbl">${esc(tr('视频'))}</span>
-   <input type="range" id="refPipVideoSlider" min="0" max="${vDur}" step="0.05" value="${Math.max(0, Math.min(vDur, current + off))}" aria-label="${esc(tr('视频原点'))}">
+   <input type="range" id="refPipVideoSlider" min="0" max="${vDur}" step="0.1" value="${Math.max(0, Math.min(vDur, current + off))}" aria-label="${esc(tr('视频原点'))}">
    <output id="refPipVideoTime">${fmt(Math.max(0, current + off))}</output>
   </label>
   <label class="ref-pip-origin-row" title="${esc(tr('自由拖动走台本时间，视频画面保持不动'))}">
    <span class="ref-pip-origin-lbl">${esc(tr('走台'))}</span>
-   <input type="range" id="refPipStageSlider" min="0" max="${sDur}" step="0.05" value="${Math.min(sDur, current)}" aria-label="${esc(tr('走台原点'))}">
+   <input type="range" id="refPipStageSlider" min="0" max="${sDur}" step="0.1" value="${Math.min(sDur, current)}" aria-label="${esc(tr('走台原点'))}">
    <output id="refPipStageTime">${fmt(current)}</output>
   </label>
   <div id="refPipOriginHint" class="ref-pip-origin-hint ${hintText ? '' : 'hidden'}">${esc(hintText)}</div>
@@ -1134,6 +1230,7 @@ function mountRefPipDOM(host) {
  const player = $('#refPipPlayer');
  if (player) {
   player.onclick = () => { void play(); };
+  player.addEventListener('error', showRefPipError);
   player.addEventListener('loadedmetadata', () => {
    updateRefPipReadouts();
    syncRefPipVideo(true);
@@ -1162,6 +1259,7 @@ function mountRefPipDOM(host) {
    refPipDragging = null;
    updateRefPipReadouts();
   };
+  vSlider.onpointercancel = vSlider.onlostpointercapture = vSlider.onblur = endV;
   vSlider.onpointerup = endV;
   vSlider.onchange = endV;
  }
@@ -1191,6 +1289,7 @@ function mountRefPipDOM(host) {
    syncRefPipVideo(true);
    updateRefPipReadouts();
   };
+  sSlider.onpointercancel = sSlider.onlostpointercapture = sSlider.onblur = endS;
   sSlider.onpointerup = endS;
   sSlider.onchange = endS;
  }
@@ -1213,6 +1312,7 @@ function renderRefPip() {
  if (!host) { syncStageCompanionLayout(); return; }
  const showNow = Boolean(refPipOpen && hasVid && !singing && !songVideoOpen && !reminderOpen && !(typeof showModeOpen !== 'undefined' && showModeOpen));
  if (!showNow) {
+  refPipDragging = null;
   refPipWasVisible = false;
   host.classList.add('hidden');
   const existing = $('#refPipPlayer');
@@ -1234,14 +1334,25 @@ function renderRefPip() {
  updateRefPipReadouts();
 
  const expectedKey = keyPath() + q.rehearsalVideo.file;
- void ensureRefPipMedia().then(url => {
+ const request = ensureRefPipMedia();
+ const generation = refPipLoadGen;
+ void request.then(url => {
+  if (generation !== refPipLoadGen) return;
   const player = $('#refPipPlayer');
-  if (!player || !url || !song()?.rehearsalVideo) return;
+  if (!player || !refPipWasVisible || !song()?.rehearsalVideo) return;
   if (keyPath() + song().rehearsalVideo.file !== expectedKey) return;
+  if (!url) {
+   if (refPipAssetKey !== expectedKey) showRefPipError();
+   return;
+  }
   if (player.getAttribute('src') !== url) {
    player.src = url;
    syncRefPipVideo(true);
+  } else {
+   syncRefPipVideo();
   }
+ }).catch(() => {
+  if (generation === refPipLoadGen && refPipWasVisible) showRefPipError();
  });
 }
 
@@ -1255,6 +1366,8 @@ let singRecordChunks = [];
 let singRecordStream = null;
 let singRecordBlobUrl = null;
 let singRecordingActive = false;
+let singRecordGeneration = 0;
+let singTakeSong = null;
 
 function stopSingRecordingTracks() {
  if (singRecordStream) {
@@ -1264,7 +1377,8 @@ function stopSingRecordingTracks() {
 }
 
 function stopSingRecordingIfActive() {
- if (singRecordingActive && singRecorder) {
+ singRecordGeneration++;
+ if (singRecorder) {
   try { singRecorder.onstop = null; singRecorder.stop(); } catch {}
  }
  stopSingRecordingTracks();
@@ -1277,60 +1391,74 @@ function clearSingRecording() {
  if (singRecordBlobUrl) {
   try { URL.revokeObjectURL(singRecordBlobUrl); } catch {}
   singRecordBlobUrl = null;
+  singTakeSong = null;
  }
  renderSinging();
 }
 
 async function toggleSingRecorder() {
- if (singRecordingActive && singRecorder) {
-  try { singRecorder.stop(); } catch {}
-  singRecordingActive = false;
-  renderSinging();
+ if (singRecorder) {
+  if (singRecordingActive) {
+   singRecordingActive = false;
+   try { singRecorder.stop(); } catch { stopSingRecordingIfActive(); renderSinging(); }
+  }
   return;
  }
  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-  toast(tr('当前环境不支持本地麦克风录音。'));
+  toast(tr('当前环境不支持本机麦克风录音。'));
   return;
  }
+ const generation = ++singRecordGeneration;
  try {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  if (!singing || generation !== singRecordGeneration) {
+   for (const track of stream.getTracks()) track.stop();
+   return;
+  }
   singRecordStream = stream;
   singRecordChunks = [];
   const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(m => MediaRecorder.isTypeSupported?.(m)) || '';
   const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-  rec.ondataavailable = ev => { if (ev.data?.size) singRecordChunks.push(ev.data); };
+  rec.ondataavailable = ev => { if (generation === singRecordGeneration && ev.data?.size) singRecordChunks.push(ev.data); };
   rec.onstop = () => {
+   if (generation !== singRecordGeneration) return;
    stopSingRecordingTracks();
    if (singRecordChunks.length) {
     if (singRecordBlobUrl) try { URL.revokeObjectURL(singRecordBlobUrl); } catch {}
     const blob = new Blob(singRecordChunks, { type: rec.mimeType || 'audio/webm' });
     singRecordBlobUrl = URL.createObjectURL(blob);
+    singTakeSong = song();
    }
    singRecordingActive = false;
    singRecorder = null;
+   if ($('#toast')?.textContent === tr('正在本机录音（仅留在本地内存，不上传）。')) $('#toast').classList.add('hidden');
    renderSinging();
   };
   singRecorder = rec;
   singRecordingActive = true;
   rec.start();
-  toast(tr('正在本地录音自查（仅存内存，随时可回听或清空）。'));
+  toast(tr('正在本机录音（仅留在本地内存，不上传）。'));
   renderSinging();
  } catch {
-  stopSingRecordingTracks();
-  toast(tr('无法访问麦克风，请检查系统录音权限。'));
+  if (generation !== singRecordGeneration) return;
+  stopSingRecordingIfActive();
+  toast(tr('未能打开麦克风权限，请检查系统设置。'));
  }
 }
 
-function singExtrasToolbarHTML() {
+function singRecorderHTML() {
  const recBtn = singRecordingActive
-  ? `<button type="button" class="danger" data-action="sing-record">${esc(tr('■ 停止录音'))}</button>`
-  : `<button type="button" data-action="sing-record" title="${esc(tr('离线录一段自己的演唱马上回听'))}">${esc(tr('● 录音自查'))}</button>`;
- const playback = singRecordBlobUrl
-  ? `<span class="sing-rec-player"><audio controls src="${singRecordBlobUrl}"></audio><button type="button" class="tiny" data-action="sing-record-clear" title="${esc(tr('清除录音'))}">×</button></span>`
+  ? `<button type="button" class="danger" data-action="sing-record" aria-pressed="true">${esc(tr('■ 停止录音'))}</button>`
+  : `<button type="button" data-action="sing-record" aria-pressed="false">${esc(tr('● 自录回听'))}</button>`;
+ const playback = singRecordBlobUrl && singTakeSong === song()
+  ? `<span class="sing-rec-player"><audio controls src="${singRecordBlobUrl}"></audio><button type="button" class="tiny" data-action="sing-record-clear" title="${esc(tr('删除录音'))}">×</button></span>`
   : '';
- return `<button type="button" class="${singingMyOnly ? 'selected' : ''}" data-action="sing-my-only" aria-pressed="${singingMyOnly}">${esc(tr('仅看我的唱段'))}</button>
-  ${recBtn}${playback}
-  <button type="button" data-action="sing-print-script">${esc(tr('打印个人台本'))}</button>`;
+ return `<div class="sing-take">${recBtn}${playback}</div>`;
+}
+
+function singExtrasToolbarHTML(hasMyLines) {
+ const filter = hasMyLines ? `<button type="button" class="${singingMyOnly ? 'selected' : ''}" data-action="sing-my-only" aria-pressed="${singingMyOnly}">${esc(tr('仅看我的唱段'))}</button>` : '';
+ return `${filter}<button type="button" data-action="sing-print-script">${esc(tr('打印个人台本'))}</button>`;
 }
 
 function singingRoleDisplayName(s, roleId) {
@@ -1343,36 +1471,36 @@ function printPersonalSingingScript() {
  const s = show(), q = song();
  if (!s || !q) return;
  const roles = singingRoles.length ? singingRoles : [];
- const roleNames = roles.length ? roles.map(id => singingRoleDisplayName(s, id)).join(' · ') : tr('全体角色');
- const lines = [...(q.lyrics || [])].sort((a, b) => a.start - b.start);
+ const roleNames = roles.length ? roles.map(id => singingRoleDisplayName(s, id)).join(' · ') : tr('全部角色');
+ const allLines = sortedSingingLyrics();
+ const mineOnly = singingMyOnly && allLines.some(singingLineIsMine);
+ const lines = mineOnly ? allLines.filter(singingLineIsMine) : allLines;
  const rows = lines.map(l => {
-  const segs = typeof lyricSegments === 'function' ? lyricSegments(l) : [];
-  const mine = typeof lyricMatchesRoles === 'function' ? lyricMatchesRoles(l, roles) : false;
-  const note = typeof lyricPracticeNote === 'function' ? lyricPracticeNote(l.id) : '';
-  const who = segs.map(g => g.tag).filter(Boolean).join(' / ');
+  const mine = singingLineIsMine(l);
+  const note = singingNotes.get(l.id)?.text;
+  const who = (l.speakerIds || []).map(id => singingRoleDisplayName(s, id)).join(' / ');
   return `<div class="script-row ${mine ? 'is-mine' : ''}">
    <time>${fmt(l.start)}</time>
    <div class="script-body">
-    ${mine ? `<span class="mine-tag">${esc(tr('我的唱段'))}</span>` : ''}
+    ${mine ? `<span class="mine-tag">${esc(tr('我的词'))}</span>` : ''}
     ${who ? `<span class="script-who">[${esc(who)}]</span>` : ''}
     <div class="script-text">${esc(l.text || '')}</div>
-    ${note ? `<div class="script-note">${esc(tr('批注'))}：${esc(note)}</div>` : ''}
+    ${note ? `<div class="script-note">${esc(tr('我的备注'))}：${esc(note)}</div>` : ''}
    </div>
   </div>`;
  }).join('');
 
  modal(tr('个人唱词台本'), `<div class="personal-script-sheet">
   <p class="muted">${esc(s.title)} · ${esc(q.title)} · <strong>${esc(roleNames)}</strong></p>
-  <div class="script-lines">${rows || `<p class="empty">${esc(tr('本曲目还没有歌词。'))}</p>`}</div>
+  <div class="script-lines">${rows || `<p class="empty">${esc(tr('本曲还没有歌词可打印。'))}</p>`}</div>
   <div class="dialogactions">
-   <button type="button" data-close>${esc(tr('关闭'))}</button>
    <button type="button" class="gold" id="printPersonalScriptBtn">${esc(tr('打印 / 存为 PDF'))}</button>
   </div>
  </div>`);
 
  const printBtn = $('#printPersonalScriptBtn');
  if (printBtn) {
-  printBtn.onclick = () => {
+  printBtn.onclick = async () => {
    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(q.title)} — ${esc(roleNames)}</title>
    <style>body{font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;max-width:740px;margin:28px auto;color:#1a1815;padding:0 18px}
    h1{font-size:20px;margin:0 0 4px}p.meta{color:#666;margin:0 0 18px;font-size:13px}
@@ -1389,8 +1517,11 @@ function printPersonalSingingScript() {
     w.document.open(); w.document.write(html); w.document.close();
     setTimeout(() => { try { w.print(); } catch {} }, 150);
    } else {
-    download(`${safeFile(q.title)}-${safeFile(roleNames)}.html`, new Blob([html], { type: 'text/html;charset=utf-8' }));
-    toast(tr('已导出可打印 HTML 台本，浏览器打开即可打印 PDF。'));
+    const name = `${q.title}-${roleNames}`.replace(/[\\/:*?"<>|]/g, '-').slice(0, 76);
+    try {
+     await download(new Blob([html], { type: 'text/html;charset=utf-8' }), name + '.html');
+     toast(tr('已导出可打印 HTML 台本，浏览器打开即可打印 PDF。'));
+    } catch (error) { toast(error.message); }
    }
   };
  }
@@ -1399,7 +1530,6 @@ function printPersonalSingingScript() {
 function stageExtrasAction(a) {
  if (a === 'stage-25d') {
   setStageView25D(!stageView25D);
-  toast(tr(stageView25D ? '已切换到 2.5D 透视舞台视角（可继续拖动演员）。' : '已切换回 2D 平面俯视图。'));
   return true;
  }
  if (a === 'pip-toggle') {
@@ -1408,8 +1538,12 @@ function stageExtrasAction(a) {
    $('#songVideoInput')?.click?.();
    return true;
   }
-  if (songVideoOpen) { leaveSongVideo(); }
-  refPipOpen = !refPipOpen;
+  if (songVideoOpen) {
+   leaveSongVideo();
+   refPipOpen = true;
+  } else {
+   refPipOpen = !refPipOpen;
+  }
   renderAll();
   return true;
  }
@@ -1439,6 +1573,7 @@ function stageExtrasAction(a) {
   singingMyOnly = !singingMyOnly;
   singingSignature = '';
   renderSinging();
+  $('#singingTools [data-action="sing-my-only"]')?.focus({preventScroll:true});
   return true;
  }
  if (a === 'sing-record') {

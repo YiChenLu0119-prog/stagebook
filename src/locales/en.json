@@ -2321,5 +2321,11 @@
   "混音台": "Mixer",
   "混音 ({0})": "Mixer ({0})",
   "预演 -5s": "Preroll -5s",
-  "预设库": "Presets"
+  "预设库": "Presets",
+  "在舞台旁播放": "Play beside stage",
+  "请重新连接排练视频": "Reconnect rehearsal video",
+  "已导出可打印 HTML 台本，浏览器打开即可打印 PDF。": "Script exported. Open it in a browser to print or save as PDF.",
+  "拖动平移舞台": "Drag to pan the stage",
+  "缩小视图": "Zoom out",
+  "放大视图": "Zoom in"
 }

@@ -227,8 +227,7 @@ window.__stagebookTrackpadPinch=(phase,magnification,clientX,clientY)=>{
   return true;
  }
  if(nativePinchState.kind==='stage'&&typeof renderStage==='function'){
-  zoom=Math.max(.5,Math.min(3,zoom*factor));
-  renderStage();
+  zoomStage(factor,clientX,clientY);
   return true;
  }
  return false;

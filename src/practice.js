@@ -72,7 +72,7 @@ function syncCastRoleToSinging(actorId){
  if(singing)renderSinging();
 }
 function saveSingingPrefs(){try{localStorage.setItem(singingPrefsKey(),JSON.stringify({roles:singingRoles,size:singingSize,lead:singingLead}));}catch{}}
-function singingSongWillChange(){if(typeof stopSingRecordingIfActive==='function')stopSingRecordingIfActive();vocalStop(true);loop=null;singingRange=null;singingAnchor=null;}
+function singingSongWillChange(){if(typeof singingMyOnly!=='undefined')singingMyOnly=false;if(typeof stopSingRecordingIfActive==='function')stopSingRecordingIfActive();vocalStop(true);loop=null;singingRange=null;singingAnchor=null;}
 function enterSinging(){
  if(singing)return;
  singingContext={identity:showId+'/'+songId,rehearsal,tool,stagePhase,selected:[...selected],selectedCue,inspect:{...inspect},bottomTab,lyricDockVisible,loop:loop&&{...loop},lead:$('#leadIn').value};
@@ -99,6 +99,8 @@ function renderSinging(){
   <div class="singing-title">
    <label><span>练歌曲目</span><select id="singingSong" aria-label="练歌曲目">${songs}</select></label>
    <button id="singVocalMode" data-action="sing-vocal">和声练习</button>
+   ${typeof singRecorderHTML==='function'?singRecorderHTML():''}
+   <button class="singing-preferences" data-action="sing-settings" title="练歌设置" aria-label="练歌设置"><span aria-hidden="true">⚙</span></button>
    <button id="singingFullscreen" data-action="sing-fullscreen" title="全屏" aria-label="全屏" aria-pressed="false"><span aria-hidden="true">⛶</span></button>
    <button class="practice-close" data-action="sing-exit" title="返回工作区" aria-label="返回工作区">×</button>
   </div>
@@ -110,8 +112,7 @@ function renderSinging(){
    </div>`:''}
    ${hasLyrics?ui`<button data-action="sing-passage">循环练习</button>
     <button id="singingFollow" data-action="sing-follow" ${singingFollow?'hidden':''}>回到当前句</button>`:''}
-   ${hasLyrics&&typeof singingExtrasBarHTML==='function'?singingExtrasBarHTML():''}
-   <button class="singing-preferences" data-action="sing-settings" title="练歌设置" aria-label="练歌设置"><span aria-hidden="true">⚙</span></button>
+   ${hasLyrics&&typeof singExtrasToolbarHTML==='function'?singExtrasToolbarHTML(hasMyLines):''}
   </div>
   <div id="singingLoopState" class="singing-loop-state"></div>`;
  syncSingingFullscreen();
@@ -128,10 +129,10 @@ function renderSinging(){
  $('#singingContext').classList.toggle('hidden',!song().lyrics.length);
  if(!song().lyrics.length)$('#singingList').style.setProperty('--lyric-edge','0px');
  $('#singingList').style.setProperty('--sing-font',singingSize+'px');
- const myOnlyFlag=typeof singingMyOnly!=='undefined'&&singingMyOnly;
+ const myOnlyFlag=typeof singingMyOnly!=='undefined'&&singingMyOnly&&hasMyLines;
  const signature=JSON.stringify([song().lyrics,singingRoles,StageI18n.language,myOnlyFlag]);
  if(signature!==singingSignature){
-  const visibleLyrics=myOnlyFlag&&sortedSingingLyrics().some(singingLineIsMine)?sortedSingingLyrics().filter(singingLineIsMine):sortedSingingLyrics();
+  const visibleLyrics=myOnlyFlag?sortedSingingLyrics().filter(singingLineIsMine):sortedSingingLyrics();
   $('#singingList').innerHTML=visibleLyrics.map(line=>{
    const id=esc(line.id),personal=singingNotes.get(line.id),mine=singingLineIsMine(line);
    const words=lyricSegments(line).map(segment=>`<span class="${personal?.mine||segment.roles.some(id=>singingRoles.includes(id))?'my-words':''}">${esc(segment.text)}</span>`).join('');
@@ -159,7 +160,8 @@ function updateSingingFocus(force=false){
  if(!singing||singingVocal)return;$('#singingPanel').classList.toggle('singing-playing',playing);const list=sortedSingingLyrics(),active=list.filter(l=>l.start<=current&&l.end>current),key=active.map(l=>l.id).join('|');
  if(key!==singingActive||force){
   for(const row of $$('[data-sing-row]')){const on=active.some(l=>l.id===row.dataset.singRow);row.classList.toggle('active',on);row.setAttribute('aria-current',String(on));}
-  const chosen=active.find(singingLineIsMine)||active[0]||list.find(l=>l.start>current)||list.at(-1);
+  const mine=typeof singingMyOnly!=='undefined'&&singingMyOnly?list.filter(singingLineIsMine):[];
+  const chosen=active.find(singingLineIsMine)||(mine.length?(mine.find(l=>l.start>current)||mine.at(-1)):(active[0]||list.find(l=>l.start>current)||list.at(-1)));
   if(singingFollow&&chosen){
    const pane=$('#singingList');
    if(!playing&&current===0&&!singingAnchor){pane.style.setProperty('--lyric-edge','0px');pane.scrollTop=0;}

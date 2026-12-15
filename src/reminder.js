@@ -65,6 +65,8 @@ function renderReminder(){
  picker.value=q.id;
  renderReminderLock();
  reminderTimeline=lightingTimeline(q);reminderCueKey='';
+ reminderPanel.classList.toggle('no-cues',!reminderTimeline.length);
+ reminderPanel.classList.toggle('no-lyrics',!q.lyrics.length);
  renderReminderCuePicker();
  reminderMoves=C.events(q);reminderMoveKey=null;reminderGhosts=[];
  renderReminderRail();

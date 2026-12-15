@@ -205,6 +205,10 @@ const { createApp } = require('./app-harness.cjs');
  h.api.advance(6);
  await new Promise(r => setImmediate(r));
  assert.equal(run('songId'), 'q2', 'Show Run-Through seamlessly advances to next song');
+ assert(h.api.state().playing, 'Internal song load must not cancel continuous playback');
+ assert(!h.$('#showStage').innerHTML.includes('id="shadow"'), 'Run and editor must not share a filter ID');
+ await run("jumpShowToSong('q', 2, true)");
+ assert(h.api.state().playing && h.api.state().current === 2, 'Cross-song pre-roll resumes at requested time');
  await h.api.action('show-exit');
  await h.api.switchSong('q');
 
@@ -219,6 +223,12 @@ const { createApp } = require('./app-harness.cjs');
 
  await h.api.action('stage-25d');
  assert.equal(run('stageView25D'), true);
+ run("inspectObject('move', song().cues[0].moves[0].id)");
+ assert(h.$('#stage').innerHTML.includes('data-handle="0:point"'), 'Projected paths retain editable handles');
+ await h.api.action('zoom-in');
+ assert.equal(run('zoom'), 1.2);
+ await h.api.action('zoom-reset');
+ assert.equal(run('zoom'), 1);
  assert(h.$('#stage').innerHTML.includes('id="scene25d"'), '2.5D view renders perspective stage');
  await h.api.action('stage-25d');
  assert.equal(run('stageView25D'), false);
@@ -239,15 +249,31 @@ const { createApp } = require('./app-harness.cjs');
  await h.api.action('mode-sing');
  h.api.setSingingRoles(['a', 'tag:合唱']);
  h.api.renderAll();
+ for (const action of ['sing-my-only', 'sing-print-script', 'sing-record']) {
+  assert(h.$('#singingTools').innerHTML.includes('data-action="' + action + '"'), action + ' is reachable from the toolbar');
+ }
  await h.api.action('sing-my-only');
  assert(h.$('#singingList').innerHTML.includes('Actor A solo'));
+ run("singingNotes.set('l1', {mine:true,text:'Breathe here'})");
  await h.api.action('sing-print-script');
  assert(h.$('#dialog').open && h.$('#dialogBody').innerHTML.includes('personal-script-sheet'));
+ assert(h.$('#dialogBody').innerHTML.includes('Breathe here'), 'Script includes personal notes');
+ assert(h.$('#dialogBody').innerHTML.includes('is-mine'), 'Script applies the same role matching as the lyrics');
  assert(h.$('#dialogBody').innerHTML.includes('合唱'), 'Personal script resolves tag: roles cleanly');
  assert(!h.$('#dialogBody').innerHTML.includes('未知对象'), 'Personal script never prints unknown object for tag roles');
  run('closeModal()');
  await h.api.action('sing-my-only');
+ let grantMic, stopped = 0;
+ const previousNavigator = h.ctx.navigator;
+ h.ctx.navigator = {mediaDevices:{getUserMedia:()=>new Promise(resolve=>{grantMic=resolve;})}};
+ h.ctx.MediaRecorder = class {};
+ const pendingRecord = run('toggleSingRecorder()');
  await h.api.action('sing-exit');
+ grantMic({getTracks:()=>[{stop:()=>stopped++}]});
+ await pendingRecord;
+ assert.equal(stopped,1,'A late microphone permission grant is released after leaving practice');
+ h.ctx.navigator=previousNavigator;
+ delete h.ctx.MediaRecorder;
 
  // =========================================================================
  // 7b. Regression Suite: Single-Click Pause Races, Dual-Origin PiP Sync, 2.5D Audience & Undo
@@ -400,6 +426,13 @@ const { createApp } = require('./app-harness.cjs');
  h.api.seek(15);
  run('syncRefPipVideo(true)');
  assert(pipPlayer._pauses > priorPauses, 'syncRefPipVideo unconditionally calls pause() when Stagebook is paused');
+ vSlider.onpointerdown();
+ vSlider.onpointercancel();
+ assert.equal(run('refPipDragging'),null,'Cancelled video slider releases sync');
+ await h.api.action('mode-sing');
+ run('playing=true;syncRefPipVideo();playing=false;');
+ assert.equal(pipPlayer.paused,true,'Reference audio stays paused when the stage is hidden');
+ await h.api.action('sing-exit');
  await h.api.action('pip-close');
  delete q().rehearsalVideo;
 

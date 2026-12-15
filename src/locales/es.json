@@ -2321,5 +2321,11 @@
   "混音台": "Mezcla",
   "混音 ({0})": "Mezcla ({0})",
   "预演 -5s": "Ensayar -5s",
-  "预设库": "Presets"
+  "预设库": "Presets",
+  "在舞台旁播放": "Ver junto al escenario",
+  "请重新连接排练视频": "Vuelve a conectar el vídeo de ensayo",
+  "已导出可打印 HTML 台本，浏览器打开即可打印 PDF。": "Abre el guion HTML exportado en un navegador para imprimirlo o guardarlo en PDF.",
+  "拖动平移舞台": "Arrastra para desplazar el escenario",
+  "缩小视图": "Alejar",
+  "放大视图": "Acercar"
 }

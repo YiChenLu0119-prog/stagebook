@@ -129,7 +129,7 @@
 }
 .ref-offset-nudge button:hover{color:var(--text);border-color:var(--accent-border)}
 .ref-pip-origin-row{
- display:grid;grid-template-columns:40px minmax(0,1fr) 46px;align-items:center;gap:8px;
+ display:grid;grid-template-columns:36px minmax(0,1fr) 54px;align-items:center;gap:8px;
  font-size:11.5px;color:var(--muted);margin:0;
 }
 .ref-pip-origin-lbl{font-weight:600;color:var(--text);white-space:nowrap}
@@ -144,7 +144,7 @@
 }
 @media (max-width:1300px){
  .stage-companion{flex-basis:225px}
- .stage-companion.has-video{flex-basis:clamp(260px,31%,320px)}
+ .stage-companion.has-video{flex-basis:clamp(288px,32%,320px)}
 }
 @media (max-width:1100px){
  .stage-companion,.stage-companion.has-video,.stage-companion.video-only{flex:0 0 auto;width:100%}
@@ -161,7 +161,7 @@
 .lx-strip-main{display:flex;align-items:center;gap:8px;min-width:0}
 .lx-strip-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
 .lx-status-pill{
- flex:none;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;
+ flex:0 1 auto;min-width:0;max-width:22%;overflow:hidden;text-overflow:ellipsis;font-size:11.5px;font-weight:600;padding:3px 7px;border-radius:6px;
  background:var(--surface);border:1px solid var(--hairline);color:var(--muted);white-space:nowrap;
 }
 .lx-status-pill.is-preview{background:var(--accent-soft);border-color:var(--accent-border);color:var(--gold)}
@@ -178,8 +178,8 @@
 .lx-preset-row::-webkit-scrollbar{display:none}
 .lx-preset-chip{
  display:inline-flex;align-items:center;gap:5px;flex:none;
- min-height:26px;padding:2px 9px;border-radius:999px;font-size:11px;
- border:1px solid var(--hairline);background:var(--surface);color:var(--text);
+ min-height:28px;padding:2px 5px;border-radius:5px;font-size:11.5px;
+ border:1px solid transparent;background:transparent;color:var(--text);
 }
 .lx-preset-chip.selected{border-color:var(--accent-border);background:var(--accent-soft);color:var(--gold);font-weight:650}
 .lx-chip-dot{width:8px;height:8px;border-radius:50%;border:1px solid #fff5;flex:none}
@@ -459,3 +459,110 @@
  .workspacebar .mode-tabs.pill-animated::before,.cast-subtabs.pill-animated::before{transition:none}
  .sb-view-enter-next,.sb-view-enter-prev,.sb-subbar-enter,.sb-pip-enter{animation:none}
 }
+
+/* Keep the stage dominant. Let the media column adapt to its own height,
+   including when the user drags the timeline splitter. */
+#stage.can-pan,#stage.can-pan [data-obj="stage"]{cursor:grab}
+#stage.panning,#stage.panning *{cursor:grabbing}
+.stage-corner button.stage-mini-pill{min-width:46px;min-height:28px;letter-spacing:0;font:600 12px/1.1 system-ui}
+.stage-corner button.stage-mini-pill.selected{background:#30291e;color:#f6ce78}
+.stage-corner button.stage-mini-pill:hover{border-color:var(--gold)}
+#refPipMuteBtn{display:grid;place-items:center}
+#refPipMuteBtn[aria-pressed=true] .sound-on,#refPipMuteBtn[aria-pressed=false] .sound-off{display:none}
+.ref-dock-head{padding:5px 8px}
+.ref-pip-origin-row input{min-width:0}
+.ref-pip-origins{padding:6px 9px;gap:4px}
+.ref-offset-nudge button{min-height:25px;padding:2px 5px;font-size:11px}
+.ref-pip-origin-hint.hidden{display:block!important;visibility:hidden;height:1.3em}
+.ref-pip-origin-hint{text-align:center}
+.ref-offset-pill{white-space:nowrap}
+.ref-origin-title{overflow:hidden;text-overflow:ellipsis}
+#showScrubTarget{display:inline-block;max-width:32vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+.show-rail-clocks strong{font-variant-numeric:tabular-nums}
+#showPlayBtn{min-width:6em}
+#showScrubber{cursor:ew-resize}
+#showScrubber:disabled{cursor:default}
+body:is(.show-mode-active,.reminder-active,.singing-mode) #updateBanner.is-compact{display:none}
+@media(min-width:1101px){
+ .stage-companion{container-type:size;overflow:auto;overscroll-behavior:contain}
+ .stage-companion.has-video{gap:6px}
+ .stage-companion.has-both>.lyrics-dock{min-height:116px}
+ .stage-companion .ref-video-dock{min-height:0}
+ .has-both .ref-pip-stage-box video{max-height:max(96px,calc(100cqh - 270px))}
+ .video-only .ref-pip-stage-box video{max-height:max(96px,calc(100cqh - 152px))}
+ .stage-companion .lyrics-dock{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto minmax(0,1fr)
+ }
+ .lyrics-dock-heading{grid-column:1;grid-row:1;padding:4px 2px 4px 9px;gap:3px;min-width:0}
+ .lyrics-dock-heading h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .stage-companion:not(.has-video) .lyrics-dock-tools button{padding-inline:4px;font-size:11px}
+ .stage-companion:not(.has-video) .lyrics-dock-tools{padding-inline-end:3px}
+ .stage-companion:not(.has-video) .lyrics-dock-heading button{min-width:21px;padding-inline:3px}
+ .stage-companion:not(.has-video) .lyrics-dock-heading{padding-left:6px}
+ .lyrics-dock-tools{grid-column:2;grid-row:1;padding:4px 6px 4px 0;gap:2px}
+ .lyric-current{grid-column:1/-1;grid-row:2}
+ .lyrics-dock-list{grid-column:1/-1;grid-row:3;min-height:0}
+ .has-both .lyric-current,.stage-companion #lyricsCount,.is-empty :is(.lyrics-dock-tools,.lyric-current){display:none}
+ .has-both .lyrics-dock,.stage-companion .lyrics-dock.is-empty{grid-template-rows:auto 0 minmax(0,1fr)}
+ .has-both .lyrics-empty{padding:6px;display:flex;gap:4px;flex-wrap:wrap}
+ .has-both .lyrics-empty p{display:none}
+ .has-both .lyrics-empty button{flex:1 1 auto;margin:0;font-size:11.5px;min-height:30px}
+ .workspace.stage-focus:not(.singing,.reminder-mode,.song-video-mode,.show-mode){
+  grid-template-columns:0 0 minmax(0,1fr) 0 0
+ }
+ .workspace.stage-focus:not(.rehearsing) :is(.rightpanel,.rightsplit){display:none}
+ .workspace.stage-focus.rehearsing:not(.singing,.reminder-mode,.song-video-mode,.show-mode){grid-template-columns:0 0 minmax(0,1fr) 4px var(--right)}
+}
+@media(max-width:1100px){
+ .stage-companion.has-video{flex-direction:row;align-items:stretch;gap:6px}
+ .stage-companion.has-video>*{flex:1 1 0;min-width:0}
+ .ref-video-dock video{max-height:155px}
+}
+@media(max-width:640px){
+ .stage-companion.has-video{flex-direction:column}
+ .stage-companion.has-video>.ref-video-dock{flex:auto}
+ .stage-companion.has-video>.lyrics-dock{flex:0 0 155px}
+}
+
+/* Cue desk and running order share the same emphasis on the next call. */
+.reminder-panel.no-lyrics .reminder-content{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.reminder-panel.no-lyrics .reminder-lyric-pane,.reminder-panel.no-cues .reminder-cue-controls{display:none}
+.reminder-panel.no-cues #reminderEdit{background:var(--gold);color:var(--accent-ink);font-weight:600}
+.reminder-panel.no-cues .reminder-hero{padding-block:8px;background:transparent;border:none}
+.reminder-panel.no-cues #reminderNext{color:var(--muted);font-size:15px}
+.lx-preset-chip:hover:enabled{background:var(--raised)}
+.lx-desk-strip{border:0;border-radius:0;padding:4px 0;background:transparent}
+.lx-readout{padding-inline:6px;line-height:1.4}
+.reminder-live-locked .lx-preset-row{display:none}
+#reminderForm #reminderText{height:4.6em;min-height:4.6em}
+#reminderForm .dialogactions{position:sticky;bottom:0;padding-block:10px;background:var(--surface);border-top:1px solid var(--hairline);z-index:2}
+#reminderForm .lx-form-details{margin-block:12px}
+.show-light-hero.is-idle{padding:3px 0;background:none;border:0}
+.show-light-hero.is-idle .show-light-signal{display:none}
+.show-light-hero.is-idle .show-light-detail{grid-column:1/-1}
+.show-light-hero:not(.is-idle){border-inline-start:3px solid var(--gold)}
+.show-light-hero[data-phase="go"]{border-inline-start-color:#6bc977}
+.show-song-row:not(.active),.show-card{background:transparent;border-color:transparent}
+.show-song-row:not(.active):hover:enabled{background:var(--surface)}
+.show-card{padding:10px 6px;border-top:1px solid var(--hairline);border-radius:0;overflow-wrap:anywhere}
+.show-card-head,.show-song-meta small{font-size:12px}
+.show-light-detail{overflow-wrap:anywhere;max-height:24vh;overflow:auto}
+.show-topbar .show-now-title{flex:1 1 180px}
+.show-now-title :is(.show-status-pill,.show-index-badge){flex:none}
+@media(min-width:981px) and (max-height:880px){
+ .reminder-panel{gap:8px;padding:12px 16px}
+ .reminder-hero{padding:9px 16px}
+ .reminder-counter strong{font-size:clamp(46px,8vh,70px)}
+}
+@media(min-width:981px) and (max-width:1310px){
+ .lx-strip-main,.lx-preset-row{gap:3px}
+ .lx-preset-chip{padding-inline:4px;font-size:11px}
+}
+.mx-dialog:not(:has(.has-file)) :is(.mx-toolbar,.mx-master-card),
+.mx-channel:not(.has-file) :is(.mx-ch-controls,.mx-meter-row){display:none}
+.mx-channel:not(.has-file){padding:13px 10px;background:none;border-width:0 0 1px;border-radius:0}
+.mx-ch-files button{min-height:31px}
+.mx-channel:not(.has-file) [data-mx-import]{color:var(--gold);border-color:var(--accent-border)}
+.mx-note{line-height:1.55}
+.mx-ch-title{flex:1}
+.mx-ch-title small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

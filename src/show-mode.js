@@ -47,7 +47,7 @@ function buildShowLineup(s = show()) {
  if (!s || !Array.isArray(s.songs)) return { entries: [], total: 0 };
  let cursor = 0;
  const entries = s.songs.map((q, index) => {
-  const dur = q.id === songId && audioDuration > 0 ? C.total(q, audioDuration) : C.total(q);
+  const dur = q.id === songId ? time() : C.total(q);
   const events = C.events(q);
   let rushCount = 0;
   for (const e of events) {
@@ -143,6 +143,7 @@ function openShowMode() {
  if (reminderOpen) leaveReminder();
  pause();
  showModeOpen = true;
+ showCacheKey = '';
  showRenderKey = '';
  showStartAt = current;
  renderAll();
@@ -178,7 +179,7 @@ function renderShowStageSVG(s, q) {
  const vw = turned ? height : width, vh = turned ? width : height;
  svg.setAttribute('viewBox', `${-vw / 2} ${-vh / 2} ${vw} ${vh}`);
  const visualScale = Math.max(0.2, Math.min((svg.clientWidth || 560) / vw, (svg.clientHeight || 320) / vh));
- let html = `<defs><filter id="shadow"><feDropShadow dx="0" dy=".6" stdDeviation=".5" flood-opacity=".19"/></filter></defs><g transform="rotate(${rotation})">`;
+ let html = `<defs><filter id="showShadow"><feDropShadow dx="0" dy=".6" stdDeviation=".5" flood-opacity=".19"/></filter></defs><g transform="rotate(${rotation})">`;
  html += stageBackdrop(s.stage, visualScale, false);
  if (typeof stageLightingSVG === 'function') {
   html += stageLightingSVG(s, q, current, null, 'showLightClip');
@@ -207,7 +208,8 @@ function renderShowStageSVG(s, q) {
   html += propStageHandheldLayerHTML(q, visualScale, null);
  }
  html += stageAudience(s.stage, width, height, visualScale) + '</g>';
- svg.innerHTML = html;
+ // Prop symbols reference the shadow in their own SVG, even when the editor is hidden.
+ svg.innerHTML = html.replaceAll('filter="url(#shadow)"', 'filter="url(#showShadow)"');
 }
 
 function renderShowMode() {
@@ -231,7 +233,7 @@ function renderShowMode() {
  const entry = lineup.entries[idx] || lineup.entries[0];
  const nextEntry = lineup.entries[idx + 1] || null;
 
- const structKey = JSON.stringify([s.id, q.id, s.songs.length, showModeLocked, showReadinessExpanded, StageI18n.language, lineup.entries.map(e => [e.id, e.duration, e.cueCount, e.lightCount, e.hasAudio, e.rushCount])]);
+ const structKey = JSON.stringify([s.id, q.id, editVersion, s.songs.length, showModeLocked, showReadinessExpanded, StageI18n.language, lineup.entries.map(e => [e.id, e.duration, e.cueCount, e.lightCount, e.hasAudio, e.rushCount])]);
  if (structKey !== showRenderKey) {
   showRenderKey = structKey;
   showLaterHTML = '';
@@ -278,7 +280,7 @@ function renderShowMode() {
    <input type="range" id="showScrubber" min="0" max="${Math.max(1, lineup.total)}" step="0.1" value="${(entry?.start || 0) + current}" aria-label="${esc(tr('全场时间轴'))}" ${showModeLocked ? 'disabled' : ''}>
    <div class="show-rail-clocks">
     <span>${esc(tr('全场进度'))} <strong id="showElapsed">${showClock((entry?.start || 0) + current)}</strong> / ${showClock(lineup.total)}</span>
-    <span>${esc(tr('本曲'))} <strong id="showSongClock">${fmt(current)}</strong> / ${fmt(entry?.duration || 0)}</span>
+    <span><span id="showScrubTarget">${esc(tr('本曲'))}</span> <strong id="showSongClock">${fmt(current)}</strong> / <span id="showSongDuration">${fmt(entry?.duration || 0)}</span></span>
    </div>
   </div>
   <div class="show-grid">
@@ -325,17 +327,40 @@ function renderShowMode() {
   </div>`;
   const scrubber = $('#showScrubber');
   if (scrubber) {
+   // Keep the native thumb captured until release, even across song boundaries.
+   let resume = false, scrubbing = false;
    scrubber.oninput = () => {
     if (showModeLocked) return;
-    const target = locateShowTime(lineup, Number(scrubber.value));
-    const targetSong = s.songs[target.index];
-    if (!targetSong) return;
-    if (targetSong.id !== songId) {
-     void jumpShowToSong(targetSong.id, target.time, false);
-    } else {
-     seek(target.time, { preview: true });
-     updateShowModeLive();
+    const value = Number(scrubber.value);
+    if (!scrubbing) {
+     resume = playing;
+     scrubbing = true;
+     pause();
     }
+    const target = locateShowTime(lineup, value);
+    const row = lineup.entries[target.index];
+    if (row.id === songId) seek(target.time, { preview: true });
+    scrubber.value = String(value);
+    setText($('#showElapsed'), showClock(value));
+    setText($('#showSongClock'), fmt(target.time));
+    setText($('#showScrubTarget'), row.title);
+    setText($('#showSongDuration'), fmt(row.duration));
+   };
+   scrubber.onchange = async () => {
+    if (!scrubbing || showModeLocked) return;
+    scrubbing = false;
+    const target = locateShowTime(lineup, Number(scrubber.value));
+    const restoreFocus = document.activeElement === scrubber;
+    await jumpShowToSong(lineup.entries[target.index].id, target.time, resume);
+    if (restoreFocus && showModeOpen && document.activeElement === document.body) {
+     $('#showScrubber')?.focus({preventScroll:true});
+    }
+   };
+   scrubber.onpointercancel = () => {
+    scrubbing = false;
+    setText($('#showScrubTarget'), tr('本曲'));
+    setText($('#showSongDuration'), fmt(entry.duration));
+    updateShowModeLive();
    };
   }
  }
@@ -426,7 +451,7 @@ function updateShowModeLive() {
   const handProps = (q.propIds || []).map(id => entity(id)).filter(p => p && C.propKind(p) === 'hand');
   $('#showPropCard')?.classList.toggle('hidden', !handProps.length);
   const nextProps = handProps.length
-   ? handProps.map(p => `<div class="show-prop-row"><b>${esc(p.icon || '✦')} ${esc(p.name)}</b><span>${typeof propStatusSummary === 'function' ? propStatusSummary(q, p, current) : ''}</span></div>`).join('')
+   ? handProps.map(p => `<div class="show-prop-row"><b>${esc(p.icon || '✦')} ${esc(p.name)}</b><span>${typeof propStatusSummary === 'function' ? esc(propStatusSummary(q, p, current)) : ''}</span></div>`).join('')
    : '';
   if (nextProps !== showPropHTML) {
    $('#showPropSummary').innerHTML = nextProps;
@@ -439,10 +464,12 @@ function updateShowModeLive() {
 
 async function jumpShowToSong(targetSongId, targetTime = 0, autoPlay = false) {
  if (!showModeOpen) return;
+ if (targetSongId === songId && (playing || playStarting || countdownTimer)) pause();
+ showAdvancing = false;
  const gen = ++showPlayGen;
  showStartAt = targetTime;
  if (targetSongId !== songId) {
-  await switchSong(targetSongId);
+  await switchSong(targetSongId, { continueShow: true });
   if (!showModeOpen || gen !== showPlayGen) return;
  }
  seek(targetTime);
@@ -471,7 +498,7 @@ async function advanceShowToNextSong() {
  try {
   const nextSong = s.songs[idx + 1];
   showStartAt = 0;
-  await switchSong(nextSong.id);
+  await switchSong(nextSong.id, { continueShow: true });
   if (!showModeOpen || gen !== showPlayGen) return false;
   seek(0);
   showRenderKey = '';

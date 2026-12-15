@@ -108,3 +108,20 @@
  box-shadow:inset 0 0 0 1px var(--accent-border);color:var(--gold)
 }
 @media(max-width:680px){.vocal-index{border:0;padding-inline-end:0}}
+
+/* Song and recording on one line, role-specific practice controls beneath. */
+.sing-take{display:flex;align-items:center;gap:5px}
+.singing-title .singing-preferences{color:var(--muted);min-width:34px;font-size:17px}
+.singing-title:has(+.singing-options:empty){margin-bottom:0}
+.singing-options:not(:has(button)){display:none}
+.singing-options [data-action="sing-print-script"]{margin-inline-start:auto;background:transparent;border-color:transparent;color:var(--muted)}
+.singing-options [aria-pressed="true"]{color:var(--gold);border-color:var(--accent-border);background:var(--accent-soft)}
+.sing-take [data-action="sing-record"]{color:var(--text);background:var(--desk);border:1px solid var(--hairline)}
+.sing-take [data-action="sing-record"].danger{color:var(--danger);border-color:currentColor}
+.singing-options .sing-role-button{max-width:min(235px,25vw)}
+@media(max-width:860px){
+ .singing-title{flex-wrap:wrap}
+ .singing-title label{flex:1 1 165px}
+ .sing-take:has(audio){order:5;flex:1 1 100%}
+ .singing-options .sing-role-button{max-width:min(48vw,220px)}
+}

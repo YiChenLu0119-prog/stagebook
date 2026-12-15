@@ -35,7 +35,7 @@
  }
 
  function currentVersion(){
-  return String(globalThis.StagebookDesktop?.version||globalThis.PAYLOAD?.appVersion||'0.0.0').trim();
+  return String(globalThis.StagebookDesktop?.version||(typeof PAYLOAD!=='undefined'?PAYLOAD.appVersion:globalThis.PAYLOAD?.appVersion)||'0.0.0').trim();
  }
 
  function parseVersion(raw){
