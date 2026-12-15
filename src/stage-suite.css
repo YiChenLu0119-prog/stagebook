@@ -62,14 +62,18 @@
 }
 
 .workspacebar button#refPipToggle{
- order:3;font-size:12px;min-height:29px;padding:3px 9px;border-radius:7px;
+ font-size:12px;min-height:29px;padding:3px 9px;border-radius:7px;
  border:1px solid var(--hairline);white-space:nowrap;
 }
 .workspacebar button#refPipToggle[aria-pressed="true"]{
  border-color:var(--accent-border);background:var(--accent-soft);color:var(--gold);
 }
+@media (min-width:1001px){
+ .workspacebar button#refPipToggle{order:3}
+}
 @media (max-width:1000px){
- .workspacebar button#refPipToggle{min-height:27px;padding:3px 7px;font-size:11px}
+ .workspacebar button#refPipToggle,
+ .workspacebar button#lyricsToggle{min-height:27px;padding:3px 7px;font-size:11px}
 }
 
 .transport #mixerButton{
@@ -79,6 +83,7 @@
  background:var(--accent-soft);border-color:var(--gold);color:var(--gold);font-weight:600;
 }
 
+.stage-and-lyrics>.stagewrap{min-width:240px}
 .stage-companion{
  display:flex;flex-direction:column;gap:10px;
  flex:0 0 250px;min-width:0;min-height:0;
@@ -151,11 +156,18 @@
 }
 @media (max-width:1300px){
  .stage-companion{flex-basis:225px}
- .stage-companion.has-video{flex-basis:clamp(288px,32%,320px)}
+ .stage-companion.has-video{flex-basis:clamp(248px,32%,320px)}
 }
 @media (max-width:1100px){
- .stage-companion,.stage-companion.has-video,.stage-companion.video-only{flex:0 0 auto;width:100%}
- .stage-companion>.lyrics-dock{flex:0 0 155px}
+ .stage-and-lyrics{flex-direction:column;min-height:220px}
+ .stage-and-lyrics:not(.lyrics-hidden),
+ .stage-and-lyrics.companion-video{min-height:360px}
+ .stage-and-lyrics>.stagewrap{flex:1 1 0;width:100%;min-width:0;min-height:200px}
+ .stage-companion,
+ .stage-companion.has-video,
+ .stage-companion.video-only,
+ .stage-focus .stage-companion.has-video{flex:0 0 auto;width:100%;max-width:none;min-height:0}
+ .stage-companion>.lyrics-dock{flex:0 0 164px;min-height:130px}
 }
 
 /* === 3. Visual Lighting Desk Strip & Structured Form === */
@@ -490,6 +502,25 @@
 #showScrubber{cursor:ew-resize}
 #showScrubber:disabled{cursor:default}
 body:is(.show-mode-active,.reminder-active,.singing-mode) #updateBanner.is-compact{display:none}
+@media(min-width:601px){
+ .stage-companion .lyrics-dock{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto minmax(0,1fr)
+ }
+ .stage-companion .lyrics-dock-heading{grid-column:1;grid-row:1;padding:4px 2px 4px 9px;gap:3px;min-width:0}
+ .stage-companion .lyrics-dock-heading h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .stage-companion:not(.has-video) .lyrics-dock-tools button{padding-inline:4px;font-size:11px}
+ .stage-companion:not(.has-video) .lyrics-dock-tools{padding-inline-end:3px}
+ .stage-companion:not(.has-video) .lyrics-dock-heading button{min-width:21px;padding-inline:3px}
+ .stage-companion:not(.has-video) .lyrics-dock-heading{padding-left:6px}
+ .stage-companion .lyrics-dock-tools{grid-column:2;grid-row:1;padding:4px 6px 4px 0;gap:2px}
+ .stage-companion .lyric-current{grid-column:1/-1;grid-row:2}
+ .stage-companion .lyrics-dock-list{grid-column:1/-1;grid-row:3;min-height:0}
+ .stage-companion.has-both .lyric-current,.stage-companion #lyricsCount,.stage-companion .lyrics-dock.is-empty :is(.lyrics-dock-tools,.lyric-current){display:none}
+ .stage-companion.has-both .lyrics-dock,.stage-companion .lyrics-dock.is-empty{grid-template-rows:auto 0 minmax(0,1fr)}
+ .stage-companion.has-both .lyrics-empty{padding:6px;display:flex;gap:4px;flex-wrap:wrap}
+ .stage-companion.has-both .lyrics-empty p{display:none}
+ .stage-companion.has-both .lyrics-empty button{flex:1 1 auto;margin:0;font-size:11.5px;min-height:30px}
+}
 @media(min-width:1101px){
  .stage-companion{container-type:size;overflow:auto;overscroll-behavior:contain}
  .stage-companion.has-video{gap:6px}
@@ -497,38 +528,28 @@ body:is(.show-mode-active,.reminder-active,.singing-mode) #updateBanner.is-compa
  .stage-companion .ref-video-dock{min-height:0}
  .has-both .ref-pip-stage-box video{max-height:max(96px,calc(100cqh - 270px))}
  .video-only .ref-pip-stage-box video{max-height:max(96px,calc(100cqh - 152px))}
- .stage-companion .lyrics-dock{
-  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto minmax(0,1fr)
- }
- .lyrics-dock-heading{grid-column:1;grid-row:1;padding:4px 2px 4px 9px;gap:3px;min-width:0}
- .lyrics-dock-heading h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .stage-companion:not(.has-video) .lyrics-dock-tools button{padding-inline:4px;font-size:11px}
- .stage-companion:not(.has-video) .lyrics-dock-tools{padding-inline-end:3px}
- .stage-companion:not(.has-video) .lyrics-dock-heading button{min-width:21px;padding-inline:3px}
- .stage-companion:not(.has-video) .lyrics-dock-heading{padding-left:6px}
- .lyrics-dock-tools{grid-column:2;grid-row:1;padding:4px 6px 4px 0;gap:2px}
- .lyric-current{grid-column:1/-1;grid-row:2}
- .lyrics-dock-list{grid-column:1/-1;grid-row:3;min-height:0}
- .has-both .lyric-current,.stage-companion #lyricsCount,.is-empty :is(.lyrics-dock-tools,.lyric-current){display:none}
- .has-both .lyrics-dock,.stage-companion .lyrics-dock.is-empty{grid-template-rows:auto 0 minmax(0,1fr)}
- .has-both .lyrics-empty{padding:6px;display:flex;gap:4px;flex-wrap:wrap}
- .has-both .lyrics-empty p{display:none}
- .has-both .lyrics-empty button{flex:1 1 auto;margin:0;font-size:11.5px;min-height:30px}
  .workspace.stage-focus:not(.singing,.reminder-mode,.song-video-mode,.show-mode){
   grid-template-columns:0 0 minmax(0,1fr) 0 0
  }
  .workspace.stage-focus:not(.rehearsing) :is(.rightpanel,.rightsplit){display:none}
  .workspace.stage-focus.rehearsing:not(.singing,.reminder-mode,.song-video-mode,.show-mode){grid-template-columns:0 0 minmax(0,1fr) 4px var(--right)}
 }
-@media(max-width:1100px){
- .stage-companion.has-video{flex-direction:row;align-items:stretch;gap:6px}
- .stage-companion.has-video>*{flex:1 1 0;min-width:0}
+@media(min-width:641px) and (max-width:1100px){
+ .stage-companion.has-video.has-both{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch;gap:8px;
+ }
+ .stage-companion.has-video.has-both>.lyrics-dock{
+  flex:none;height:auto;max-height:208px;min-height:155px;
+ }
+ .stage-companion.video-only{align-items:center}
+ .stage-companion.video-only>.ref-video-dock{width:min(100%,420px)}
  .ref-video-dock video{max-height:155px}
 }
 @media(max-width:640px){
- .stage-companion.has-video{flex-direction:column}
+ .stage-companion.has-video{flex-direction:column;gap:6px}
  .stage-companion.has-video>.ref-video-dock{flex:auto}
  .stage-companion.has-video>.lyrics-dock{flex:0 0 155px}
+ .ref-video-dock video{max-height:155px}
 }
 
 /* Cue desk and running order share the same emphasis on the next call. */
