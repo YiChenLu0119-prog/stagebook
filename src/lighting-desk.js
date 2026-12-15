@@ -154,14 +154,16 @@ function renderReminderLightingControls() {
   </button>`
  ).join('');
  const nextHTML = `<div class="lx-desk-strip">
-  <div class="lx-strip-top">
+  <div class="lx-strip-main">
    <span class="lx-status-pill ${preview ? 'is-preview' : ''}">${esc(statusText)}</span>
-   ${preview ? `<button type="button" class="tiny gold" data-action="reminder-trylight-clear">${esc(tr('恢复跟随'))}</button>` : ''}
-   ${!reminderLocked && targetForPreroll ? `<button type="button" class="tiny" data-action="reminder-preroll" title="${esc(tr('从灯光触发前 5 秒开始预演'))}">${esc(tr('预演此灯 (-5s)'))}</button>` : ''}
-   ${!reminderLocked ? `<button type="button" class="tiny" data-action="reminder-scenes">${esc(tr('灯光预设库'))}</button>` : ''}
+   <div class="lx-preset-row" role="group" aria-label="${esc(tr('试灯预设'))}">${presetChips}</div>
+   <div class="lx-strip-actions">
+    ${preview ? `<button type="button" class="tiny gold" data-action="reminder-trylight-clear">${esc(tr('恢复跟随'))}</button>` : ''}
+    ${!reminderLocked && targetForPreroll ? `<button type="button" class="tiny" data-action="reminder-preroll" title="${esc(tr('从灯光触发前 5 秒开始预演'))}">${esc(tr('预演 -5s'))}</button>` : ''}
+    ${!reminderLocked ? `<button type="button" class="tiny" data-action="reminder-scenes">${esc(tr('预设库'))}</button>` : ''}
+   </div>
   </div>
   ${readout}
-  <div class="lx-preset-row" role="group" aria-label="${esc(tr('试灯预设'))}">${presetChips}</div>
  </div>`;
  if (nextHTML !== reminderLightingBarHTML) {
   bar.innerHTML = nextHTML;

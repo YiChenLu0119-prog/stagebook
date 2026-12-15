@@ -220,6 +220,7 @@ function stageAudience(stage,width,height,visualScale){
 }
 function renderStage(){
  const s=show(),q=song();if(!q)return;
+ if(typeof stage25DAnimFrame!=='undefined'&&stage25DAnimFrame&&!stage25DAnimInternal&&typeof cancelStage25DAnim==='function')cancelStage25DAnim();
  const svg=$('#stage'),{width,height}=stageViewBounds(s.stage);
  const frozen=drag?.viewBox?.split(' ').map(Number),vw=frozen?.[2]||(rotation%180?height:width)/zoom,vh=frozen?.[3]||(rotation%180?width:height)/zoom;const visualScale=Math.max(.2,Math.min(svg.clientWidth/vw,svg.clientHeight/vh));svg.setAttribute('viewBox',`${-vw/2} ${-vh/2} ${vw} ${vh}`);
  $('#rotationLabel').textContent=rotation+'°';

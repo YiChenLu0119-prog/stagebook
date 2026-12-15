@@ -9,7 +9,7 @@ function lyricField(l,key,label,type='text'){
 function renderLyricsDock(force=false){
  if(!song())return;const identity=showId+'/'+songId;if(identity!==lyricDockSong){lyricDockSong=identity;lyricEditId=null;lyricRenderSignature='';lyricActiveId=null;}
  if(lyricEditId&&(rehearsal||!lyricById(lyricEditId)))lyricEditId=null;
- $('#lyricsDock').classList.toggle('hidden',!lyricDockVisible);$('#stageAndLyrics').classList.toggle('lyrics-hidden',!lyricDockVisible);$('#lyricsToggle').classList.toggle('selected',lyricDockVisible);$('#lyricsToggle').setAttribute('aria-pressed',String(lyricDockVisible));$('#lyricsCount').textContent=song().lyrics.length?ui`${song().lyrics.length} 句`:'';
+ $('#lyricsDock').classList.toggle('hidden',!lyricDockVisible);$('#stageAndLyrics').classList.toggle('lyrics-hidden',!lyricDockVisible);if(typeof syncStageCompanionLayout==='function')syncStageCompanionLayout();$('#lyricsToggle').classList.toggle('selected',lyricDockVisible);$('#lyricsToggle').setAttribute('aria-pressed',String(lyricDockVisible));$('#lyricsCount').textContent=song().lyrics.length?ui`${song().lyrics.length} 句`:'';
  $('#lyricFollowButton').textContent=tr(lyricFollow?'跟随播放':'回到当前句');$('#lyricFollowButton').classList.toggle('selected',lyricFollow);$('#lyricFollowButton').setAttribute('aria-pressed',String(lyricFollow));
  const signature=JSON.stringify(song().lyrics)+'|'+lyricEditId+'|'+rehearsal+'|'+StageI18n.language,focused=document.activeElement?.closest?.('[data-lyric-inline]');
  if(force||signature!==lyricRenderSignature){

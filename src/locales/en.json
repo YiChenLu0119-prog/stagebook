@@ -2309,5 +2309,17 @@
   "自由拖动视频时间，走台本画面保持不动": "Scrub video origin freely while the stage blocking stays still",
   "自由拖动走台本时间，视频画面保持不动": "Scrub Stagebook origin freely while the video frame stays still",
   "同步视频 / 原点对齐": "Sync video / Origin alignment",
-  "同步 视频 浮窗 画中画 原点 对齐 偏移 同时播放": "sync video pip picture in picture origin align offset simultaneous playback"
+  "同步 视频 浮窗 画中画 原点 对齐 偏移 同时播放": "sync video pip picture in picture origin align offset simultaneous playback",
+  "视频": "Video",
+  "走台": "Stage",
+  "切换静音": "Toggle mute",
+  "对齐原点": "Align origins",
+  "走台 00:00 = 视频 {0}": "Stage 00:00 = Video {0}",
+  "走台 {0} = 视频 00:00": "Stage {0} = Video 00:00",
+  "在舞台旁同步显示排练视频，可自由对齐双原点": "Show reference video beside the stage and freely align both origins",
+  "导入排练视频并在舞台旁同步播放": "Import a rehearsal video to play beside the stage",
+  "混音台": "Mixer",
+  "混音 ({0})": "Mixer ({0})",
+  "预演 -5s": "Preroll -5s",
+  "预设库": "Presets"
 }

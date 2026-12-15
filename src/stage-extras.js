@@ -1,15 +1,16 @@
 /* Stagebook Extras:
-   1. Animated Universal 2D <-> 2.5D Perspective Stage Renderer (adapts to ANY custom stage boundary, audience side, walls, anchors, props, poses, lighting)
-   2. Workspace View-Switching Animations (sliding gold tab-pill highlight + directional view entrances)
-   3. Floating Simultaneous-Playback Reference Video PiP with Dual-Origin Sliders (video origin + Stagebook origin)
+   1. High-FPS Universal 2D <-> 2.5D Perspective Stage Renderer (precomputed projection params + zero-DOM-churn rAF animation + no feDropShadow stall)
+   2. Workspace View-Switching Animations (sliding gold tab-pill highlight + subtle directional entrance)
+   3. Side-Docked Simultaneous-Playback Reference Video with Dual-Origin Sliders (never covers the stage canvas)
    4. Singing Practice Local Self-Recorder (offline MediaRecorder) & "My Lines Only" Printable Script */
 
 let stageView25D = false;
 let stage25DProgress = 0;
 let stage25DAnimFrame = 0;
+let stage25DAnimInternal = false;
 
-function easeInOutCubic(t) {
- return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+function easeOutCubic(t) {
+ return 1 - Math.pow(1 - t, 3);
 }
 
 function canAnimateUI() {
@@ -18,13 +19,21 @@ function canAnimateUI() {
   !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function cancelStage25DAnim() {
+ if (stage25DAnimFrame) {
+  cancelAnimationFrame(stage25DAnimFrame);
+  stage25DAnimFrame = 0;
+  stage25DProgress = stageView25D ? 1 : 0;
+ }
+}
+
 // =========================================================================
-// 1. Animated Universal 2.5D Pinhole Projection & SVG Renderer
+// 1. High-FPS Universal 2.5D Pinhole Projection & SVG Renderer
 // =========================================================================
 
-function stage25DParams(stage, progress = 1) {
+function stage25DParams(stage, progress = 1, cachedBounds = null) {
  const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 1));
- const b = C.stageBounds(stage);
+ const b = cachedBounds || C.stageBounds(stage);
  const span = Math.max(b.width, b.height, 80);
  const tilt = (37 * Math.PI / 180) * p;
  const cosT = Math.cos(tilt), sinT = Math.sin(tilt);
@@ -37,15 +46,18 @@ function stage25DParams(stage, progress = 1) {
  return { b, span, p, cx: b.cx * p, cy: b.cy * p, yOff: 4 * p, cosT, sinT, camDist, cosR, sinR, aud };
 }
 
+function project25DWith(x, y, z, pr) {
+ const dx = x - pr.cx, dy = y - pr.cy;
+ const lx = dx * pr.cosR - dy * pr.sinR;
+ const ly = dx * pr.sinR + dy * pr.cosR;
+ const yView = ly * pr.cosT - z * pr.sinT;
+ const zCam = Math.max(20, pr.camDist - ly * pr.sinT - z * pr.cosT);
+ const persp = pr.camDist / zCam;
+ return { x: lx * persp, y: yView * persp + pr.yOff, s: persp, depth: ly };
+}
+
 function project25D(x, y, z, stage, progress = 1) {
- const { cx, cy, yOff, cosT, sinT, camDist, cosR, sinR } = stage25DParams(stage, progress);
- const dx = x - cx, dy = y - cy;
- const lx = dx * cosR - dy * sinR;
- const ly = dx * sinR + dy * cosR;
- const yView = ly * cosT - z * sinT;
- const zCam = Math.max(20, camDist - ly * sinT - z * cosT);
- const persp = camDist / zCam;
- return { x: lx * persp, y: yView * persp + yOff, s: persp, depth: ly };
+ return project25DWith(x, y, z, stage25DParams(stage, progress));
 }
 
 function unproject25D(sx, sy, stage, progress = 1) {
@@ -56,26 +68,66 @@ function unproject25D(sx, sy, stage, progress = 1) {
  const ly = (py * camDist) / denom;
  const zCam = Math.max(20, camDist - ly * sinT);
  const lx = (sx * zCam) / camDist;
- // Inverse rotation back to stage coordinates
  const dx = lx * cosR + ly * sinR;
  const dy = -lx * sinR + ly * cosR;
  return { x: Math.round((cx + dx) * 10) / 10, y: Math.round((cy + dy) * 10) / 10 };
 }
 
+function poly25DFlatWith(pts, z, pr) {
+ const { cx, cy, yOff, cosT, sinT, camDist, cosR, sinR } = pr;
+ let out = '';
+ for (let i = 0; i < pts.length; i++) {
+  const pt = pts[i];
+  const dx = pt.x - cx, dy = pt.y - cy;
+  const lx = dx * cosR - dy * sinR;
+  const ly = dx * sinR + dy * cosR;
+  const zCam = Math.max(20, camDist - ly * sinT - z * cosT);
+  const persp = camDist / zCam;
+  const px = lx * persp;
+  const py = (ly * cosT - z * sinT) * persp + yOff;
+  out += (i === 0 ? 'M' : 'L') + px.toFixed(1) + ' ' + py.toFixed(1);
+ }
+ return out + 'Z';
+}
+
+function quad25DWith(ax, ay, cx0, cy0, z0, z1, pr) {
+ const { cx, cy, yOff, cosT, sinT, camDist, cosR, sinR } = pr;
+ const d1x = ax - cx, d1y = ay - cy, d2x = cx0 - cx, d2y = cy0 - cy;
+ const l1x = d1x * cosR - d1y * sinR, l1y = d1x * sinR + d1y * cosR;
+ const l2x = d2x * cosR - d2y * sinR, l2y = d2x * sinR + d2y * cosR;
+ const s10 = camDist / Math.max(20, camDist - l1y * sinT - z0 * cosT);
+ const s20 = camDist / Math.max(20, camDist - l2y * sinT - z0 * cosT);
+ const s21 = camDist / Math.max(20, camDist - l2y * sinT - z1 * cosT);
+ const s11 = camDist / Math.max(20, camDist - l1y * sinT - z1 * cosT);
+ return `M${(l1x * s10).toFixed(1)} ${((l1y * cosT - z0 * sinT) * s10 + yOff).toFixed(1)}L${(l2x * s20).toFixed(1)} ${((l2y * cosT - z0 * sinT) * s20 + yOff).toFixed(1)}L${(l2x * s21).toFixed(1)} ${((l2y * cosT - z1 * sinT) * s21 + yOff).toFixed(1)}L${(l1x * s11).toFixed(1)} ${((l1y * cosT - z1 * sinT) * s11 + yOff).toFixed(1)}Z`;
+}
+
+function path25DFlatWith(pts, z, pr) {
+ if (!pts.length) return '';
+ const { cx, cy, yOff, cosT, sinT, camDist, cosR, sinR } = pr;
+ let out = '';
+ for (let i = 0; i < pts.length; i++) {
+  const pt = pts[i];
+  const dx = pt.x - cx, dy = pt.y - cy;
+  const lx = dx * cosR - dy * sinR;
+  const ly = dx * sinR + dy * cosR;
+  const zCam = Math.max(20, camDist - ly * sinT - z * cosT);
+  const persp = camDist / zCam;
+  out += (i === 0 ? 'M' : 'L') + (lx * persp).toFixed(1) + ' ' + ((ly * cosT - z * sinT) * persp + yOff).toFixed(1);
+ }
+ return out;
+}
+
 function poly25D(pts3, stage, progress = 1) {
+ const pr = stage25DParams(stage, progress);
  return pts3.map(([x, y, z = 0], i) => {
-  const p = project25D(x, y, z, stage, progress);
+  const p = project25DWith(x, y, z, pr);
   return `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
  }).join(' ') + ' Z';
 }
 
 function path25D(pts, stage, z = 0, progress = 1) {
- const flat = C.flatten(pts);
- if (!flat.length) return '';
- return flat.map((pt, i) => {
-  const p = project25D(pt.x, pt.y, z, stage, progress);
-  return `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
- }).join(' ');
+ return path25DFlatWith(C.flatten(pts), z, stage25DParams(stage, progress));
 }
 
 function stage25DAudiencePoint(stage, b) {
@@ -94,153 +146,63 @@ function stage25DRigPoint(stage, b, spotPos) {
  return { x: spotPos.x * 0.45, y: b.maxY + b.height * 0.2 };
 }
 
-function setStageView25D(next) {
- const target = Boolean(next);
- stageView25D = target;
- const btn = $('#stage25DBtn');
- if (btn) {
-  btn.classList.toggle('selected', stageView25D);
-  btn.setAttribute('aria-pressed', String(stageView25D));
-  setText(btn, stageView25D ? '2.5D' : '2D');
- }
- cancelAnimationFrame(stage25DAnimFrame);
- stage25DAnimFrame = 0;
- const end = stageView25D ? 1 : 0;
- if (!canAnimateUI() || !$('#stage')?.clientWidth) {
-  stage25DProgress = end;
-  renderStage();
-  return;
- }
- const start = stage25DProgress;
- if (Math.abs(end - start) < 0.001) {
-  stage25DProgress = end;
-  renderStage();
-  return;
- }
- const duration = 420;
- const t0 = performance.now();
- const step = now => {
-  const u = Math.min(1, Math.max(0, (now - t0) / duration));
-  stage25DProgress = start + (end - start) * easeInOutCubic(u);
-  renderStage();
-  if (u < 1) {
-   stage25DAnimFrame = requestAnimationFrame(step);
-  } else {
-   stage25DProgress = end;
-   stage25DAnimFrame = 0;
-   renderStage();
-  }
- };
- stage25DAnimFrame = requestAnimationFrame(step);
+// Decimate dense flattened curves to ~48 vertices for crisp 60/120fps 2.5D polygon rendering
+function simplifyFlatPoly(pts, maxPts = 52) {
+ if (!pts || pts.length <= maxPts) return pts || [];
+ const step = pts.length / maxPts;
+ const res = [];
+ for (let i = 0; i < maxPts; i++) res.push(pts[Math.floor(i * step)]);
+ if (pts.length > 1) res.push(pts[pts.length - 1]);
+ return res;
 }
 
-function renderStage25DHTML(s, q, visualScale, vw, vh, progress = 1) {
- const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 1));
+// Build static scene snapshot once before an animated 2D <-> 2.5D transition so rAF updates SVG attributes in-place (zero innerHTML churn!)
+function buildStage25DAnimSession(s, q, visualScale, vw, vh) {
+ const svg = $('#stage');
  const stage = s.stage;
  const b = C.stageBounds(stage);
- const flatBound = C.flatten(stage.boundary, true);
+ const flatBound = simplifyFlatPoly(C.flatten(stage.boundary, true), 52);
  const viewTime = typeof choreoViewTime === 'function' ? choreoViewTime() : current;
  const lx = stageLightingPreview ? C.lightingStateAt(s, q, viewTime, null) : null;
  const hasLx = Boolean(lx && (lx.isPreview || lx.activeItem));
- const lipH = 6.5 * p;
- const wallH = 22 * p;
  const showGrid = Boolean($('#showGrid')?.checked);
+ const prEnd = stage25DParams(stage, 1, b);
 
- let defs = `<filter id="shadow"><feDropShadow dx="0" dy=".8" stdDeviation=".6" flood-opacity=".28"/></filter>`;
- const floorPath = poly25D(flatBound.map(pt => [pt.x, pt.y, 0]), stage, p);
- defs += `<clipPath id="stage25DFloorClip"><path d="${floorPath}"/></clipPath>`;
-
- // 1. Subtle theatrical dark backdrop fading smoothly with p
- let html = `<defs>${defs}</defs><g id="scene25d">`;
- html += `<rect x="${-vw}" y="${-vh}" width="${vw * 2}" height="${vh * 2}" fill="#141110" opacity="${(p * 0.96).toFixed(3)}" pointer-events="none"/>`;
-
- // 2. Backstage wings on floor plane
+ // Pre-collect backstage wings
+ const wings = [];
  for (const z of stage.backstage || []) {
-  const pts = C.flatten(z.points, true);
-  if (pts.length < 3) continue;
-  html += `<path d="${poly25D(pts.map(pt => [pt.x, pt.y, 0]), stage, p)}" fill="#26201b" stroke="#665848" stroke-width=".45" stroke-dasharray="1.4 1.2" opacity="${(0.55 + 0.25 * p).toFixed(2)}"/>`;
+  const pts = simplifyFlatPoly(C.flatten(z.points, true), 28);
+  if (pts.length >= 3) wings.push(pts);
  }
 
- // 3. Extruded Stage Apron Lip (front thickness along downstage boundary segments)
- if (lipH > 0.15) {
-  for (let i = 1; i < flatBound.length; i++) {
-   const a = flatBound[i - 1], c = flatBound[i];
-   const pa = project25D(a.x, a.y, 0, stage, p), pc = project25D(c.x, c.y, 0, stage, p);
-   if (pa.depth > 0 || pc.depth > 0) {
-    html += `<path d="${poly25D([[a.x, a.y, 0], [c.x, c.y, 0], [c.x, c.y, -lipH], [a.x, a.y, -lipH]], stage, p)}" fill="#1c1512" stroke="#5b4938" stroke-width=".35"/>`;
-   }
+ // Pre-collect front-facing apron segments (using target 2.5D depth)
+ const lips = [];
+ for (let i = 1; i < flatBound.length; i++) {
+  const a = flatBound[i - 1], c = flatBound[i];
+  if (project25DWith(a.x, a.y, 0, prEnd).depth > 0 || project25DWith(c.x, c.y, 0, prEnd).depth > 0) {
+   lips.push([a.x, a.y, c.x, c.y]);
   }
  }
 
- // 4. Stage Floor + Optional Grid + Center Axis
- html += `<path d="${floorPath}" fill="${hasLx ? '#241b17' : '#e6ddc9'}" stroke="#9b8359" stroke-width=".75" data-obj="stage"/>`;
- html += `<g clip-path="url(#stage25DFloorClip)" pointer-events="none">`;
+ // Pre-collect optional grid coordinates
+ const gridXs = [], gridYs = [];
  if (showGrid) {
   const stepX = Math.max(8, Math.round(b.width / 10));
   const stepY = Math.max(8, Math.round(b.height / 7));
-  const lineCol = hasLx ? '#ffffff1a' : '#8c7a5534';
-  for (let x = Math.ceil(b.minX / stepX) * stepX; x < b.maxX; x += stepX) {
-   const p0 = project25D(x, b.minY, 0, stage, p), p1 = project25D(x, b.maxY, 0, stage, p);
-   html += `<line x1="${p0.x.toFixed(1)}" y1="${p0.y.toFixed(1)}" x2="${p1.x.toFixed(1)}" y2="${p1.y.toFixed(1)}" stroke="${lineCol}" stroke-width=".32"/>`;
-  }
-  for (let y = Math.ceil(b.minY / stepY) * stepY; y < b.maxY; y += stepY) {
-   const p0 = project25D(b.minX, y, 0, stage, p), p1 = project25D(b.maxX, y, 0, stage, p);
-   html += `<line x1="${p0.x.toFixed(1)}" y1="${p0.y.toFixed(1)}" x2="${p1.x.toFixed(1)}" y2="${p1.y.toFixed(1)}" stroke="${lineCol}" stroke-width=".32"/>`;
-  }
- }
- // Center line
- const cl0 = project25D(b.cx, b.minY, 0, stage, p), cl1 = project25D(b.cx, b.maxY, 0, stage, p);
- html += `<line x1="${cl0.x.toFixed(1)}" y1="${cl0.y.toFixed(1)}" x2="${cl1.x.toFixed(1)}" y2="${cl1.y.toFixed(1)}" stroke="${hasLx ? '#f0d8a835' : '#9a825455'}" stroke-width=".45" stroke-dasharray="1.8 1.6"/>`;
-
- // 4b. Universal 2.5D Floor Lighting Pools
- if (hasLx) {
-  const bright = Math.max(lx.foh, lx.wash * 0.72, lx.spot * 0.8);
-  const veil = lx.isBlackout ? 0.86 : Math.max(0.05, 0.72 - bright * 0.65);
-  html += `<path d="${floorPath}" fill="#0a080d" opacity="${veil.toFixed(3)}"/>`;
-  if (!lx.isBlackout) {
-   if (lx.foh > 0.01) {
-    html += `<path d="${floorPath}" fill="#fff3d6" opacity="${(lx.foh * 0.24).toFixed(3)}" style="mix-blend-mode:screen"/>`;
-   }
-   for (const zId of C.LIGHTING_ZONES) {
-    const w = lx.zoneWeights[zId] || 0;
-    if (w <= 0.01) continue;
-    const ctr = C.stageZoneCenter(stage, zId);
-    const pr = project25D(ctr.x, ctr.y, 0, stage, p);
-    html += `<ellipse cx="${pr.x.toFixed(1)}" cy="${pr.y.toFixed(1)}" rx="${(b.width * 0.22 * pr.s).toFixed(1)}" ry="${(b.height * 0.22 * pr.s).toFixed(1)}" fill="${lx.color}" opacity="${(w * 0.42).toFixed(3)}" style="mix-blend-mode:screen"/>`;
-   }
-   if (lx.spot > 0.01 && lx.spotPos) {
-    const sp = project25D(lx.spotPos.x, lx.spotPos.y, 0, stage, p);
-    const sr = Math.max(8, Math.min(b.width, b.height) * 0.16) * sp.s;
-    html += `<ellipse cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" rx="${sr.toFixed(1)}" ry="${(sr * (1 - 0.32 * p)).toFixed(1)}" fill="#fffaf0" opacity="${(lx.spot * 0.52).toFixed(3)}" style="mix-blend-mode:screen"/>`;
-   }
-  }
- }
- html += `</g>`;
-
- // 4c. Stage Anchors & Entry Gates on floor plane
- for (const a of stage.anchors || []) {
-  if (!C.point(a)) continue;
-  const pr = project25D(a.x, a.y, 0.15 * p, stage, p);
-  const sz = Math.max(1.2, 1.5 * pr.s);
-  const fs = Math.max(1.8, Math.min(2.6, 2.2 * pr.s));
-  html += `<g data-obj="anchor" data-id="${esc(a.id)}" style="cursor:pointer"><path d="M ${(pr.x - sz).toFixed(1)} ${pr.y.toFixed(1)} h ${(sz * 2).toFixed(1)} M ${pr.x.toFixed(1)} ${(pr.y - sz).toFixed(1)} v ${(sz * 2).toFixed(1)}" stroke="#c9a562" stroke-width=".45"/><text x="${pr.x.toFixed(1)}" y="${(pr.y + sz + fs).toFixed(1)}" text-anchor="middle" fill="${hasLx ? '#e8dcc4' : '#5e5038'}" font-size="${fs.toFixed(2)}" font-weight="500" pointer-events="none">${esc(a.name)}</text></g>`;
+  for (let x = Math.ceil(b.minX / stepX) * stepX; x < b.maxX; x += stepX) gridXs.push(x);
+  for (let y = Math.ceil(b.minY / stepY) * stepY; y < b.maxY; y += stepY) gridYs.push(y);
  }
 
- // 5. Stage Walls (extruded upward in 2.5D)
+ // Pre-collect anchors & walls
+ const anchors = (stage.anchors || []).filter(a => C.point(a));
+ const wallSegs = [];
  for (const w of stage.walls || []) {
   const pts = C.flatten(w.points);
-  for (let i = 1; i < pts.length; i++) {
-   const a = pts[i - 1], c = pts[i];
-   if (wallH > 0.4) {
-    html += `<path d="${poly25D([[a.x, a.y, 0], [c.x, c.y, 0], [c.x, c.y, wallH], [a.x, a.y, wallH]], stage, p)}" fill="#3d3128cc" stroke="#9e825a88" stroke-width=".4"/>`;
-   } else {
-    const pa = project25D(a.x, a.y, 0, stage, p), pc = project25D(c.x, c.y, 0, stage, p);
-    html += `<line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pc.x.toFixed(1)}" y2="${pc.y.toFixed(1)}" stroke="#5e503b" stroke-width="1.4" stroke-linecap="round"/>`;
-   }
-  }
+  for (let i = 1; i < pts.length; i++) wallSegs.push([pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y]);
  }
 
- // 6. Projected Blocking Routes on Floor
+ // Pre-collect routes
+ const routes = [];
  const eventList = C.events(q);
  const chosen = !rehearsal && !playing && stagePhase !== 'live' && tool !== 'initial' && eventList.find(e => e.cue.id === selectedCue);
  if ($('#showRoutes')?.checked) {
@@ -254,16 +216,14 @@ function renderStage25DHTML(s, q, visualScale, vw, vh, progress = 1) {
     const ent = entity(m.entityId);
     if (!ent) continue;
     const dim = rehearsal ? m.entityId !== focusActor : selected.length > 0 && !selected.includes(m.entityId);
-    html += `<path d="${path25D(m.points, stage, 0.3 * p, p)}" fill="none" stroke="${safeColor(ent.color)}" stroke-width="${dim ? .45 : .85}" stroke-dasharray="1.8 1.2" opacity="${dim ? .22 : .85}" pointer-events="none"/>`;
+    routes.push({ pts: C.flatten(m.points), col: safeColor(ent.color), dim });
    }
   }
  }
 
- // 7. Depth-Sorted 3D Set Props & Actors
- const drawQueue = [];
+ // Pre-collect depth-sorted set props, actors, handheld props (sorted by 2.5D depth once)
+ const drawItems = [];
  const propIdSet = new Set((s.props || []).map(pr => pr.id));
-
- // 7a. Large Set Props (extruded prisms)
  for (const pid of q.propIds || []) {
   const en = entity(pid);
   if (!en || C.propKind(en) !== 'set') continue;
@@ -271,36 +231,476 @@ function renderStage25DHTML(s, q, visualScale, vw, vh, progress = 1) {
   if (!pos) continue;
   const dims = typeof setPropDimensions === 'function' ? setPropDimensions(en, visualScale) : { w: 10, h: 8 };
   const ang = C.propAngle(q, en, viewTime) * Math.PI / 180;
-  const cosA = Math.cos(ang), sinA = Math.sin(ang);
-  const hw = dims.w / 2, hh = dims.h / 2;
+  const cosA = Math.cos(ang), sinA = Math.sin(ang), hw = dims.w / 2, hh = dims.h / 2;
+  const corners = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([lx0, ly0]) => ({
+   x: pos.x + lx0 * cosA - ly0 * sinA,
+   y: pos.y + lx0 * sinA + ly0 * cosA
+  }));
+  const maxH = en.shape === 'platform' ? 4.5 : en.shape === 'chair' ? 5.5 : 7.5;
+  drawItems.push({
+   kind: 'set', depth: project25DWith(pos.x, pos.y, 0, prEnd).depth,
+   en, pos, corners, maxH, col: safeColor(en.color), sel: selected.includes(en.id)
+  });
+ }
+
+ const rawActorItems = activeEntities().filter(en => !propIdSet.has(en.id)).map(ent => ({ ent, pos: viewPosition(ent.id) })).filter(it => it.pos);
+ const actorLayouts = typeof computeActorDisplayLayout === 'function'
+  ? computeActorDisplayLayout(stage, rawActorItems, { selectedIds: selected, focusId: rehearsal ? focusActor : '', draggingIds: drag?.kind === 'entities' ? drag.ids : [], visualScale })
+  : rawActorItems.map(it => ({ ...it, realPos: it.pos, isOffstage: false, queued: false, crowded: false, showNamePill: selected.includes(it.ent.id) }));
+ const poseHeights = { standing: 16, kneeling: 10.8, seated: 9.8, lying: 4.2 };
+ for (const item of actorLayouts) {
+  const { ent, pos, showNamePill } = item;
+  const pose = C.poseAt(q, ent.id, viewTime);
+  const poseMeta = typeof stagePoseMeta === 'function' ? stagePoseMeta(pose) : { short: '' };
+  const label = String(ent.label || ent.name || '?');
+  const headGlyph = pose !== 'standing' && poseMeta.short ? tr(poseMeta.short) : label;
+  drawItems.push({
+   kind: 'actor', depth: project25DWith(pos.x, pos.y, 0, prEnd).depth + 0.05,
+   ent, pos, maxZ: poseHeights[pose] || 16, col: safeColor(ent.color),
+   chosen: selected.includes(ent.id), highlight: rehearsal && focusActor === ent.id,
+   dim: rehearsal && focusActor !== ent.id, headGlyph, showName: showNamePill || !item.crowded, showNamePill
+  });
+ }
+
+ for (const pid of q.propIds || []) {
+  const en = entity(pid);
+  if (!en || C.propKind(en) !== 'hand') continue;
+  const st = C.propState(s, q, pid, viewTime);
+  if (st.state === 'hidden' || !st.pos) continue;
+  const maxZ = st.state === 'carried' || st.state === 'passing' ? 11.5 : st.onPropId ? 8.2 : 1.5;
+  drawItems.push({
+   kind: 'hand', depth: project25DWith(st.pos.x, st.pos.y, 0, prEnd).depth + 0.12,
+   en, pos: st.pos, maxZ, carried: st.state === 'carried', col: safeColor(en.color)
+  });
+ }
+ drawItems.sort((a, c) => a.depth - c.depth);
+
+ // Mount lightweight SVG DOM skeleton ONCE (no feDropShadow filter!)
+ const lineCol = hasLx ? '#ffffff1a' : '#8c7a5534';
+ let html = `<defs><clipPath id="stage25DFloorClip"><path id="a25Clip" d=""/></clipPath></defs><g id="scene25d">`;
+ html += `<rect id="a25Bg" x="${-vw}" y="${-vh}" width="${vw * 2}" height="${vh * 2}" fill="#141110" opacity="0" pointer-events="none"/>`;
+ wings.forEach((_, i) => { html += `<path id="a25Wing${i}" fill="#26201b" stroke="#665848" stroke-width=".45" stroke-dasharray="1.4 1.2"/>`; });
+ lips.forEach((_, i) => { html += `<path id="a25Lip${i}" fill="#1c1512" stroke="#5b4938" stroke-width=".35"/>`; });
+ html += `<path id="a25Floor" fill="${hasLx ? '#241b17' : '#e6ddc9'}" stroke="#9b8359" stroke-width=".75" data-obj="stage"/>`;
+ html += `<g clip-path="url(#stage25DFloorClip)" pointer-events="none">`;
+ gridXs.forEach((_, i) => { html += `<line id="a25Gx${i}" stroke="${lineCol}" stroke-width=".32"/>`; });
+ gridYs.forEach((_, i) => { html += `<line id="a25Gy${i}" stroke="${lineCol}" stroke-width=".32"/>`; });
+ html += `<line id="a25Cl" stroke="${hasLx ? '#f0d8a835' : '#9a825455'}" stroke-width=".45" stroke-dasharray="1.8 1.6"/>`;
+ if (hasLx) {
+  const bright = Math.max(lx.foh, lx.wash * 0.72, lx.spot * 0.8);
+  const veil = lx.isBlackout ? 0.86 : Math.max(0.05, 0.72 - bright * 0.65);
+  html += `<path id="a25LxVeil" fill="#0a080d" opacity="${veil.toFixed(3)}"/>`;
+  if (!lx.isBlackout && lx.foh > 0.01) html += `<path id="a25LxFoh" fill="#fff3d6" opacity="${(lx.foh * 0.24).toFixed(3)}"/>`;
+  if (!lx.isBlackout && lx.spot > 0.01 && lx.spotPos) html += `<ellipse id="a25LxSpot" fill="#fffaf0" opacity="${(lx.spot * 0.44).toFixed(3)}"/>`;
+ }
+ html += `</g>`;
+ anchors.forEach((a, i) => {
+  html += `<g pointer-events="none"><path id="a25AnP${i}" stroke="#c9a562" stroke-width=".45"/><text id="a25AnT${i}" text-anchor="middle" fill="${hasLx ? '#e8dcc4' : '#5e5038'}" font-weight="500">${esc(a.name)}</text></g>`;
+ });
+ wallSegs.forEach((_, i) => { html += `<path id="a25Wall${i}" fill="#3d3128cc" stroke="#9e825a88" stroke-width=".4"/>`; });
+ routes.forEach((r, i) => { html += `<path id="a25Rt${i}" fill="none" stroke="${r.col}" stroke-width="${r.dim ? .45 : .85}" stroke-dasharray="1.8 1.2" opacity="${r.dim ? .22 : .85}" pointer-events="none"/>`; });
+ drawItems.forEach((it, i) => {
+  if (it.kind === 'set') {
+   html += `<g data-entity="${esc(it.en.id)}" class="object-control">`;
+   for (let k = 0; k < 4; k++) html += `<path id="a25Ps${i}_${k}" fill="${it.col}" fill-opacity=".68" stroke="#1b1512aa" stroke-width=".35"/>`;
+   html += `<path id="a25Pt${i}" fill="${it.col}" stroke="${it.sel ? '#f0c96e' : '#fff5e0aa'}" stroke-width="${it.sel ? .85 : .45}"/>`;
+   html += `<text id="a25Pl${i}" text-anchor="middle" dominant-baseline="middle" fill="#fffaf0" font-weight="600" pointer-events="none">${esc(it.en.label || it.en.name)}</text></g>`;
+  } else if (it.kind === 'actor') {
+   html += `<g data-entity="${esc(it.ent.id)}" opacity="${it.dim ? .34 : 1}" class="object-control">`;
+   html += `<ellipse id="a25As${i}" fill="#000000" opacity="0"/>`;
+   if (it.highlight || it.chosen) html += `<ellipse id="a25Ar${i}" fill="none" stroke="${it.highlight ? '#e8b959' : '#ffffff'}" stroke-width=".65"/>`;
+   html += `<rect id="a25Ab${i}" fill="${it.col}" stroke="#1a141280" stroke-width=".4"/>`;
+   html += `<circle id="a25Ah${i}" fill="${it.col}" stroke="#fffae8" stroke-width=".48"/>`;
+   html += `<text id="a25Ag${i}" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-weight="700" pointer-events="none">${esc(it.headGlyph)}</text>`;
+   if (it.showName) html += `<text id="a25An${i}" text-anchor="middle" dominant-baseline="middle" fill="${it.showNamePill ? '#ffefc4' : '#f2ece2cc'}" stroke="#120e0ecc" paint-order="stroke" font-weight="${it.showNamePill ? 700 : 500}" pointer-events="none">${esc(it.ent.name)}</text>`;
+   html += `</g>`;
+  } else if (it.kind === 'hand') {
+   html += `<g data-prop-badge="${esc(it.en.id)}" class="object-control"><circle id="a25Hc${i}" fill="${it.col}" stroke="#fff7df" stroke-width=".4"/><text id="a25Ht${i}" text-anchor="middle" dominant-baseline="middle" fill="#fff" pointer-events="none">${esc(it.en.icon || it.en.label || '✦')}</text></g>`;
+  }
+ });
+ html += `<text id="a25Aud" text-anchor="middle" font-size="3.1" font-weight="600" letter-spacing=".6" pointer-events="none">${esc(tr('— 观 众 侧 —'))}</text>`;
+ html += `</g>`;
+ svg.innerHTML = html;
+
+ // Cache direct DOM handles once (zero querySelector inside rAF!)
+ const byId = id => svg.querySelector('#' + id);
+ const refs = {
+  bg: byId('a25Bg'), clip: byId('a25Clip'), floor: byId('a25Floor'), cl: byId('a25Cl'),
+  lxVeil: byId('a25LxVeil'), lxFoh: byId('a25LxFoh'), lxSpot: byId('a25LxSpot'),
+  aud: byId('a25Aud'),
+  wings: wings.map((_, i) => byId('a25Wing' + i)),
+  lips: lips.map((_, i) => byId('a25Lip' + i)),
+  gxs: gridXs.map((_, i) => byId('a25Gx' + i)),
+  gys: gridYs.map((_, i) => byId('a25Gy' + i)),
+  anchors: anchors.map((_, i) => ({ p: byId('a25AnP' + i), t: byId('a25AnT' + i) })),
+  walls: wallSegs.map((_, i) => byId('a25Wall' + i)),
+  routes: routes.map((_, i) => byId('a25Rt' + i)),
+  items: drawItems.map((it, i) => it.kind === 'set'
+   ? { sides: [0, 1, 2, 3].map(k => byId(`a25Ps${i}_${k}`)), top: byId('a25Pt' + i), lbl: byId('a25Pl' + i) }
+   : it.kind === 'actor'
+    ? { sh: byId('a25As' + i), ring: byId('a25Ar' + i), body: byId('a25Ab' + i), head: byId('a25Ah' + i), glyph: byId('a25Ag' + i), name: byId('a25An' + i) }
+    : { c: byId('a25Hc' + i), t: byId('a25Ht' + i) })
+ };
+ const audWorld = stage25DAudiencePoint(stage, b);
+
+ return function updateFrame(p) {
+  const pr = stage25DParams(stage, p, b);
+  const lipH = 6.5 * p;
+  const wallH = 22 * p;
+  const fp = poly25DFlatWith(flatBound, 0, pr);
+
+  if (refs.bg) refs.bg.setAttribute('opacity', (p * 0.96).toFixed(3));
+  if (refs.clip) refs.clip.setAttribute('d', fp);
+  if (refs.floor) refs.floor.setAttribute('d', fp);
+  if (refs.lxVeil) refs.lxVeil.setAttribute('d', fp);
+  if (refs.lxFoh) refs.lxFoh.setAttribute('d', fp);
+  if (refs.lxSpot && lx?.spotPos) {
+   const sp = project25DWith(lx.spotPos.x, lx.spotPos.y, 0, pr);
+   const sr = Math.max(8, Math.min(b.width, b.height) * 0.16) * sp.s;
+   refs.lxSpot.setAttribute('cx', sp.x.toFixed(1));
+   refs.lxSpot.setAttribute('cy', sp.y.toFixed(1));
+   refs.lxSpot.setAttribute('rx', sr.toFixed(1));
+   refs.lxSpot.setAttribute('ry', (sr * (1 - 0.32 * p)).toFixed(1));
+  }
+
+  for (let i = 0; i < wings.length; i++) {
+   const el = refs.wings[i];
+   if (!el) continue;
+   el.setAttribute('d', poly25DFlatWith(wings[i], 0, pr));
+   el.setAttribute('opacity', (0.55 + 0.25 * p).toFixed(2));
+  }
+  for (let i = 0; i < lips.length; i++) {
+   const el = refs.lips[i];
+   if (!el) continue;
+   if (lipH > 0.15) {
+    const [ax, ay, cx0, cy0] = lips[i];
+    el.setAttribute('d', quad25DWith(ax, ay, cx0, cy0, 0, -lipH, pr));
+   } else {
+    el.setAttribute('d', '');
+   }
+  }
+  for (let i = 0; i < gridXs.length; i++) {
+   const el = refs.gxs[i];
+   if (!el) continue;
+   const p0 = project25DWith(gridXs[i], b.minY, 0, pr), p1 = project25DWith(gridXs[i], b.maxY, 0, pr);
+   el.setAttribute('x1', p0.x.toFixed(1)); el.setAttribute('y1', p0.y.toFixed(1));
+   el.setAttribute('x2', p1.x.toFixed(1)); el.setAttribute('y2', p1.y.toFixed(1));
+  }
+  for (let i = 0; i < gridYs.length; i++) {
+   const el = refs.gys[i];
+   if (!el) continue;
+   const p0 = project25DWith(b.minX, gridYs[i], 0, pr), p1 = project25DWith(b.maxX, gridYs[i], 0, pr);
+   el.setAttribute('x1', p0.x.toFixed(1)); el.setAttribute('y1', p0.y.toFixed(1));
+   el.setAttribute('x2', p1.x.toFixed(1)); el.setAttribute('y2', p1.y.toFixed(1));
+  }
+  if (refs.cl) {
+   const cl0 = project25DWith(b.cx, b.minY, 0, pr), cl1 = project25DWith(b.cx, b.maxY, 0, pr);
+   refs.cl.setAttribute('x1', cl0.x.toFixed(1)); refs.cl.setAttribute('y1', cl0.y.toFixed(1));
+   refs.cl.setAttribute('x2', cl1.x.toFixed(1)); refs.cl.setAttribute('y2', cl1.y.toFixed(1));
+  }
+  for (let i = 0; i < anchors.length; i++) {
+   const a = anchors[i], r = refs.anchors[i];
+   if (!r.p || !r.t) continue;
+   const pt = project25DWith(a.x, a.y, 0.15 * p, pr);
+   const sz = Math.max(1.2, 1.5 * pt.s), fs = Math.max(1.8, Math.min(2.6, 2.2 * pt.s));
+   r.p.setAttribute('d', `M${(pt.x - sz).toFixed(1)} ${pt.y.toFixed(1)}h${(sz * 2).toFixed(1)}M${pt.x.toFixed(1)} ${(pt.y - sz).toFixed(1)}v${(sz * 2).toFixed(1)}`);
+   r.t.setAttribute('x', pt.x.toFixed(1));
+   r.t.setAttribute('y', (pt.y + sz + fs).toFixed(1));
+   r.t.setAttribute('font-size', fs.toFixed(2));
+  }
+  for (let i = 0; i < wallSegs.length; i++) {
+   const el = refs.walls[i];
+   if (!el) continue;
+   const [ax, ay, cx0, cy0] = wallSegs[i];
+   el.setAttribute('d', quad25DWith(ax, ay, cx0, cy0, 0, Math.max(0.25, wallH), pr));
+  }
+  for (let i = 0; i < routes.length; i++) {
+   const el = refs.routes[i];
+   if (el) el.setAttribute('d', path25DFlatWith(routes[i].pts, 0.3 * p, pr));
+  }
+
+  for (let i = 0; i < drawItems.length; i++) {
+   const it = drawItems[i], r = refs.items[i];
+   if (it.kind === 'set') {
+    const zH = it.maxH * p;
+    for (let k = 0; k < 4; k++) {
+     const a = it.corners[k], c = it.corners[(k + 1) % 4];
+     if (r.sides[k]) r.sides[k].setAttribute('d', zH > 0.2 ? quad25DWith(a.x, a.y, c.x, c.y, 0, zH, pr) : '');
+    }
+    if (r.top) r.top.setAttribute('d', poly25DFlatWith(it.corners, zH, pr));
+    if (r.lbl) {
+     const topC = project25DWith(it.pos.x, it.pos.y, zH, pr);
+     r.lbl.setAttribute('x', topC.x.toFixed(1));
+     r.lbl.setAttribute('y', topC.y.toFixed(1));
+     r.lbl.setAttribute('font-size', (2.6 * topC.s).toFixed(2));
+    }
+   } else if (it.kind === 'actor') {
+    const foot = project25DWith(it.pos.x, it.pos.y, 0, pr);
+    const head = project25DWith(it.pos.x, it.pos.y, it.maxZ * p, pr);
+    const rFoot = Math.max(2.6, 4.4 * foot.s);
+    const rHead = Math.max(2.6, (3.7 * p + 4.0 * (1 - p)) * head.s);
+    const bodyW = rHead * 1.38;
+    const bodyTop = head.y + rHead * 0.45;
+    const bodyH = Math.max(0, foot.y - bodyTop);
+    if (r.sh) {
+     r.sh.setAttribute('cx', foot.x.toFixed(1));
+     r.sh.setAttribute('cy', foot.y.toFixed(1));
+     r.sh.setAttribute('rx', (rFoot * 1.15).toFixed(1));
+     r.sh.setAttribute('ry', (rFoot * (0.62 * p + (1 - p))).toFixed(1));
+     r.sh.setAttribute('opacity', p > 0.08 ? (0.35 * p).toFixed(2) : '0');
+    }
+    if (r.ring) {
+     r.ring.setAttribute('cx', foot.x.toFixed(1));
+     r.ring.setAttribute('cy', foot.y.toFixed(1));
+     r.ring.setAttribute('rx', (rFoot * 1.5).toFixed(1));
+     r.ring.setAttribute('ry', (rFoot * (0.85 * p + 1.25 * (1 - p))).toFixed(1));
+    }
+    if (r.body) {
+     if (bodyH > 0.6) {
+      r.body.setAttribute('x', (head.x - bodyW / 2).toFixed(1));
+      r.body.setAttribute('y', bodyTop.toFixed(1));
+      r.body.setAttribute('width', bodyW.toFixed(1));
+      r.body.setAttribute('height', bodyH.toFixed(1));
+      r.body.setAttribute('rx', (bodyW / 2).toFixed(1));
+      r.body.setAttribute('opacity', '1');
+     } else {
+      r.body.setAttribute('opacity', '0');
+     }
+    }
+    if (r.head) {
+     r.head.setAttribute('cx', head.x.toFixed(1));
+     r.head.setAttribute('cy', head.y.toFixed(1));
+     r.head.setAttribute('r', rHead.toFixed(1));
+    }
+    if (r.glyph) {
+     r.glyph.setAttribute('x', head.x.toFixed(1));
+     r.glyph.setAttribute('y', (head.y + 0.1).toFixed(1));
+     r.glyph.setAttribute('font-size', Math.min(rHead * 0.95, rHead * 3.1 / (it.headGlyph.length || 1)).toFixed(2));
+    }
+    if (r.name) {
+     const fs = Math.max(1.9, Math.min(2.8, 2.5 * head.s));
+     r.name.setAttribute('x', head.x.toFixed(1));
+     r.name.setAttribute('y', (head.y - rHead - fs * 0.95).toFixed(1));
+     r.name.setAttribute('font-size', fs.toFixed(2));
+     r.name.setAttribute('stroke-width', (fs * 0.32).toFixed(2));
+    }
+   } else if (it.kind === 'hand') {
+    const pt = project25DWith(it.pos.x, it.pos.y, it.maxZ * p, pr);
+    const rad = Math.max(2.0, 2.7 * pt.s);
+    const cxH = pt.x + (it.carried ? rad * 1.4 : 0);
+    if (r.c) { r.c.setAttribute('cx', cxH.toFixed(1)); r.c.setAttribute('cy', pt.y.toFixed(1)); r.c.setAttribute('r', rad.toFixed(1)); }
+    if (r.t) { r.t.setAttribute('x', cxH.toFixed(1)); r.t.setAttribute('y', (pt.y + 0.08).toFixed(1)); r.t.setAttribute('font-size', (rad * 1.05).toFixed(2)); }
+   }
+  }
+
+  if (refs.aud) {
+   const audPt = project25DWith(audWorld.x, audWorld.y, -lipH, pr);
+   refs.aud.setAttribute('x', audPt.x.toFixed(1));
+   refs.aud.setAttribute('y', (audPt.y + 4 * p).toFixed(1));
+   refs.aud.setAttribute('fill', p > 0.4 ? '#a89a82' : '#685d4a');
+  }
+ };
+}
+
+function setStageView25D(next) {
+ const target = Boolean(next);
+ stageView25D = target;
+ const btn = $('#stage25DBtn');
+ if (btn) {
+  btn.classList.toggle('selected', stageView25D);
+  btn.setAttribute('aria-pressed', String(stageView25D));
+  setText(btn, stageView25D ? '2.5D' : '2D');
+ }
+ cancelAnimationFrame(stage25DAnimFrame);
+ stage25DAnimFrame = 0;
+ const end = stageView25D ? 1 : 0;
+ const svg = $('#stage');
+ const s = show(), q = song();
+ if (!canAnimateUI() || !svg?.clientWidth || !s || !q) {
+  stage25DProgress = end;
+  renderStage();
+  return;
+ }
+ const start = stage25DProgress;
+ if (Math.abs(end - start) < 0.001) {
+  stage25DProgress = end;
+  renderStage();
+  return;
+ }
+
+ // Compute viewport metrics once and build reusable SVG DOM session for zero-churn 60/120fps motion
+ const { width, height } = stageViewBounds(s.stage);
+ const vw = (rotation % 180 ? height : width) / zoom;
+ const vh = (rotation % 180 ? width : height) / zoom;
+ const visualScale = Math.max(0.2, Math.min(svg.clientWidth / vw, svg.clientHeight / vh));
+ svg.setAttribute('viewBox', `${-vw / 2} ${-vh / 2} ${vw} ${vh}`);
+ const updateFrame = buildStage25DAnimSession(s, q, visualScale, vw, vh);
+ updateFrame(start);
+
+ const duration = 300;
+ const t0 = performance.now();
+ const step = now => {
+  const u = Math.min(1, Math.max(0, (now - t0) / duration));
+  stage25DProgress = start + (end - start) * easeOutCubic(u);
+  updateFrame(stage25DProgress);
+  if (u < 1) {
+   stage25DAnimFrame = requestAnimationFrame(step);
+  } else {
+   stage25DProgress = end;
+   stage25DAnimFrame = 0;
+   stage25DAnimInternal = true;
+   try { renderStage(); } finally { stage25DAnimInternal = false; }
+  }
+ };
+ stage25DAnimFrame = requestAnimationFrame(step);
+}
+
+// Steady-state 2.5D renderer (dragging, playback, editing in 2.5D) — precomputed params + zero feDropShadow filter
+function renderStage25DHTML(s, q, visualScale, vw, vh, progress = 1) {
+ const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 1));
+ const stage = s.stage;
+ const b = C.stageBounds(stage);
+ const pr = stage25DParams(stage, p, b);
+ const flatBound = simplifyFlatPoly(C.flatten(stage.boundary, true), 56);
+ const viewTime = typeof choreoViewTime === 'function' ? choreoViewTime() : current;
+ const lx = stageLightingPreview ? C.lightingStateAt(s, q, viewTime, null) : null;
+ const hasLx = Boolean(lx && (lx.isPreview || lx.activeItem));
+ const lipH = 6.5 * p;
+ const wallH = 22 * p;
+ const showGrid = Boolean($('#showGrid')?.checked);
+
+ const floorPath = poly25DFlatWith(flatBound, 0, pr);
+ let html = `<defs><clipPath id="stage25DFloorClip"><path d="${floorPath}"/></clipPath></defs><g id="scene25d">`;
+ html += `<rect x="${-vw}" y="${-vh}" width="${vw * 2}" height="${vh * 2}" fill="#141110" opacity="${(p * 0.96).toFixed(3)}" pointer-events="none"/>`;
+
+ for (const z of stage.backstage || []) {
+  const pts = simplifyFlatPoly(C.flatten(z.points, true), 28);
+  if (pts.length < 3) continue;
+  html += `<path d="${poly25DFlatWith(pts, 0, pr)}" fill="#26201b" stroke="#665848" stroke-width=".45" stroke-dasharray="1.4 1.2" opacity="${(0.55 + 0.25 * p).toFixed(2)}"/>`;
+ }
+
+ if (lipH > 0.15) {
+  for (let i = 1; i < flatBound.length; i++) {
+   const a = flatBound[i - 1], c = flatBound[i];
+   if (project25DWith(a.x, a.y, 0, pr).depth > 0 || project25DWith(c.x, c.y, 0, pr).depth > 0) {
+    html += `<path d="${quad25DWith(a.x, a.y, c.x, c.y, 0, -lipH, pr)}" fill="#1c1512" stroke="#5b4938" stroke-width=".35"/>`;
+   }
+  }
+ }
+
+ html += `<path d="${floorPath}" fill="${hasLx ? '#241b17' : '#e6ddc9'}" stroke="#9b8359" stroke-width=".75" data-obj="stage"/>`;
+ html += `<g clip-path="url(#stage25DFloorClip)" pointer-events="none">`;
+ if (showGrid) {
+  const stepX = Math.max(8, Math.round(b.width / 10));
+  const stepY = Math.max(8, Math.round(b.height / 7));
+  const lineCol = hasLx ? '#ffffff1a' : '#8c7a5534';
+  for (let x = Math.ceil(b.minX / stepX) * stepX; x < b.maxX; x += stepX) {
+   const p0 = project25DWith(x, b.minY, 0, pr), p1 = project25DWith(x, b.maxY, 0, pr);
+   html += `<line x1="${p0.x.toFixed(1)}" y1="${p0.y.toFixed(1)}" x2="${p1.x.toFixed(1)}" y2="${p1.y.toFixed(1)}" stroke="${lineCol}" stroke-width=".32"/>`;
+  }
+  for (let y = Math.ceil(b.minY / stepY) * stepY; y < b.maxY; y += stepY) {
+   const p0 = project25DWith(b.minX, y, 0, pr), p1 = project25DWith(b.maxX, y, 0, pr);
+   html += `<line x1="${p0.x.toFixed(1)}" y1="${p0.y.toFixed(1)}" x2="${p1.x.toFixed(1)}" y2="${p1.y.toFixed(1)}" stroke="${lineCol}" stroke-width=".32"/>`;
+  }
+ }
+ const cl0 = project25DWith(b.cx, b.minY, 0, pr), cl1 = project25DWith(b.cx, b.maxY, 0, pr);
+ html += `<line x1="${cl0.x.toFixed(1)}" y1="${cl0.y.toFixed(1)}" x2="${cl1.x.toFixed(1)}" y2="${cl1.y.toFixed(1)}" stroke="${hasLx ? '#f0d8a835' : '#9a825455'}" stroke-width=".45" stroke-dasharray="1.8 1.6"/>`;
+
+ if (hasLx) {
+  const bright = Math.max(lx.foh, lx.wash * 0.72, lx.spot * 0.8);
+  const veil = lx.isBlackout ? 0.86 : Math.max(0.05, 0.72 - bright * 0.65);
+  html += `<path d="${floorPath}" fill="#0a080d" opacity="${veil.toFixed(3)}"/>`;
+  if (!lx.isBlackout) {
+   if (lx.foh > 0.01) html += `<path d="${floorPath}" fill="#fff3d6" opacity="${(lx.foh * 0.24).toFixed(3)}" style="mix-blend-mode:screen"/>`;
+   for (const zId of C.LIGHTING_ZONES) {
+    const w = lx.zoneWeights[zId] || 0;
+    if (w <= 0.01) continue;
+    const ctr = C.stageZoneCenter(stage, zId);
+    const pt = project25DWith(ctr.x, ctr.y, 0, pr);
+    html += `<ellipse cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" rx="${(b.width * 0.22 * pt.s).toFixed(1)}" ry="${(b.height * 0.22 * pt.s).toFixed(1)}" fill="${lx.color}" opacity="${(w * 0.42).toFixed(3)}" style="mix-blend-mode:screen"/>`;
+   }
+   if (lx.spot > 0.01 && lx.spotPos) {
+    const sp = project25DWith(lx.spotPos.x, lx.spotPos.y, 0, pr);
+    const sr = Math.max(8, Math.min(b.width, b.height) * 0.16) * sp.s;
+    html += `<ellipse cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" rx="${sr.toFixed(1)}" ry="${(sr * (1 - 0.32 * p)).toFixed(1)}" fill="#fffaf0" opacity="${(lx.spot * 0.52).toFixed(3)}" style="mix-blend-mode:screen"/>`;
+   }
+  }
+ }
+ html += `</g>`;
+
+ for (const a of stage.anchors || []) {
+  if (!C.point(a)) continue;
+  const pt = project25DWith(a.x, a.y, 0.15 * p, pr);
+  const sz = Math.max(1.2, 1.5 * pt.s), fs = Math.max(1.8, Math.min(2.6, 2.2 * pt.s));
+  html += `<g data-obj="anchor" data-id="${esc(a.id)}" style="cursor:pointer"><path d="M ${(pt.x - sz).toFixed(1)} ${pt.y.toFixed(1)} h ${(sz * 2).toFixed(1)} M ${pt.x.toFixed(1)} ${(pt.y - sz).toFixed(1)} v ${(sz * 2).toFixed(1)}" stroke="#c9a562" stroke-width=".45"/><text x="${pt.x.toFixed(1)}" y="${(pt.y + sz + fs).toFixed(1)}" text-anchor="middle" fill="${hasLx ? '#e8dcc4' : '#5e5038'}" font-size="${fs.toFixed(2)}" font-weight="500" pointer-events="none">${esc(a.name)}</text></g>`;
+ }
+
+ for (const w of stage.walls || []) {
+  const pts = C.flatten(w.points);
+  for (let i = 1; i < pts.length; i++) {
+   const a = pts[i - 1], c = pts[i];
+   if (wallH > 0.4) {
+    html += `<path d="${quad25DWith(a.x, a.y, c.x, c.y, 0, wallH, pr)}" fill="#3d3128cc" stroke="#9e825a88" stroke-width=".4"/>`;
+   } else {
+    const pa = project25DWith(a.x, a.y, 0, pr), pc = project25DWith(c.x, c.y, 0, pr);
+    html += `<line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pc.x.toFixed(1)}" y2="${pc.y.toFixed(1)}" stroke="#5e503b" stroke-width="1.4" stroke-linecap="round"/>`;
+   }
+  }
+ }
+
+ const eventList = C.events(q);
+ const chosen = !rehearsal && !playing && stagePhase !== 'live' && tool !== 'initial' && eventList.find(e => e.cue.id === selectedCue);
+ if ($('#showRoutes')?.checked) {
+  const routeEvents = chosen ? [chosen] : eventList.filter(e => e.cue.moves.some(m => {
+   const t = C.moveEvent(e, m);
+   return (current >= t.start && current <= t.end) || (rehearsal && t.start > current && m.entityId === focusActor);
+  })).slice(0, 2);
+  for (const e of routeEvents) {
+   for (const m of e.cue.moves) {
+    if (!rehearsal && !$('#allRoutes')?.checked && !selected.includes(m.entityId)) continue;
+    const ent = entity(m.entityId);
+    if (!ent) continue;
+    const dim = rehearsal ? m.entityId !== focusActor : selected.length > 0 && !selected.includes(m.entityId);
+    html += `<path d="${path25DFlatWith(C.flatten(m.points), 0.3 * p, pr)}" fill="none" stroke="${safeColor(ent.color)}" stroke-width="${dim ? .45 : .85}" stroke-dasharray="1.8 1.2" opacity="${dim ? .22 : .85}" pointer-events="none"/>`;
+   }
+  }
+ }
+
+ const drawQueue = [];
+ const propIdSet = new Set((s.props || []).map(x => x.id));
+
+ for (const pid of q.propIds || []) {
+  const en = entity(pid);
+  if (!en || C.propKind(en) !== 'set') continue;
+  const pos = viewPosition(pid);
+  if (!pos) continue;
+  const dims = typeof setPropDimensions === 'function' ? setPropDimensions(en, visualScale) : { w: 10, h: 8 };
+  const ang = C.propAngle(q, en, viewTime) * Math.PI / 180;
+  const cosA = Math.cos(ang), sinA = Math.sin(ang), hw = dims.w / 2, hh = dims.h / 2;
   const zH = (en.shape === 'platform' ? 4.5 : en.shape === 'chair' ? 5.5 : 7.5) * p;
   const corners = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([lx0, ly0]) => ({
    x: pos.x + lx0 * cosA - ly0 * sinA,
    y: pos.y + lx0 * sinA + ly0 * cosA
   }));
-  const centerProj = project25D(pos.x, pos.y, 0, stage, p);
   drawQueue.push({
-   depth: centerProj.depth,
+   depth: project25DWith(pos.x, pos.y, 0, pr).depth,
    render: () => {
-    const col = safeColor(en.color);
-    const sel = selected.includes(en.id);
+    const col = safeColor(en.color), sel = selected.includes(en.id);
     let out = `<g data-entity="${esc(en.id)}" class="object-control">`;
     if (zH > 0.2) {
      for (let i = 0; i < 4; i++) {
       const a = corners[i], c = corners[(i + 1) % 4];
-      out += `<path d="${poly25D([[a.x, a.y, 0], [c.x, c.y, 0], [c.x, c.y, zH], [a.x, a.y, zH]], stage, p)}" fill="${col}" fill-opacity=".68" stroke="#1b1512aa" stroke-width=".35"/>`;
+      out += `<path d="${quad25DWith(a.x, a.y, c.x, c.y, 0, zH, pr)}" fill="${col}" fill-opacity=".68" stroke="#1b1512aa" stroke-width=".35"/>`;
      }
     }
-    out += `<path d="${poly25D(corners.map(c => [c.x, c.y, zH]), stage, p)}" fill="${col}" stroke="${sel ? '#f0c96e' : '#fff5e0aa'}" stroke-width="${sel ? .85 : .45}"/>`;
-    const topC = project25D(pos.x, pos.y, zH, stage, p);
-    out += `<text x="${topC.x.toFixed(1)}" y="${topC.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#fffaf0" font-size="${(2.6 * topC.s).toFixed(2)}" font-weight="600" pointer-events="none">${esc(en.label || en.name)}</text>`;
-    out += `</g>`;
+    out += `<path d="${poly25DFlatWith(corners, zH, pr)}" fill="${col}" stroke="${sel ? '#f0c96e' : '#fff5e0aa'}" stroke-width="${sel ? .85 : .45}"/>`;
+    const topC = project25DWith(pos.x, pos.y, zH, pr);
+    out += `<text x="${topC.x.toFixed(1)}" y="${topC.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#fffaf0" font-size="${(2.6 * topC.s).toFixed(2)}" font-weight="600" pointer-events="none">${esc(en.label || en.name)}</text></g>`;
     return out;
    }
   });
  }
 
- // 7b. Actors (pose-accurate 2.5D standing cylinders smoothly rising from 2D dots)
  const rawActorItems = activeEntities().filter(en => !propIdSet.has(en.id)).map(ent => ({ ent, pos: viewPosition(ent.id) })).filter(it => it.pos);
  const actorLayouts = typeof computeActorDisplayLayout === 'function'
   ? computeActorDisplayLayout(stage, rawActorItems, { selectedIds: selected, focusId: rehearsal ? focusActor : '', draggingIds: drag?.kind === 'entities' ? drag.ids : [], visualScale })
@@ -309,81 +709,65 @@ function renderStage25DHTML(s, q, visualScale, vw, vh, progress = 1) {
  const poseHeights = { standing: 16, kneeling: 10.8, seated: 9.8, lying: 4.2 };
  for (const item of actorLayouts) {
   const { ent, pos, showNamePill } = item;
-  const foot = project25D(pos.x, pos.y, 0, stage, p);
+  const foot = project25DWith(pos.x, pos.y, 0, pr);
   const pose = C.poseAt(q, ent.id, viewTime);
-  const liftZ = (poseHeights[pose] || 16) * p;
-  const head = project25D(pos.x, pos.y, liftZ, stage, p);
+  const head = project25DWith(pos.x, pos.y, (poseHeights[pose] || 16) * p, pr);
   const chosenEnt = selected.includes(ent.id), highlight = rehearsal && focusActor === ent.id, dim = rehearsal && !highlight;
-  const col = safeColor(ent.color);
-  const label = String(ent.label || ent.name || '?');
+  const col = safeColor(ent.color), label = String(ent.label || ent.name || '?');
   drawQueue.push({
    depth: foot.depth + 0.05,
    render: () => {
     const rFoot = Math.max(2.6, 4.4 * foot.s);
     const rHead = Math.max(2.6, (3.7 * p + 4.0 * (1 - p)) * head.s);
-    const bodyW = rHead * 1.38;
-    const bodyTop = head.y + rHead * 0.45;
-    const bodyH = Math.max(0, foot.y - bodyTop);
+    const bodyW = rHead * 1.38, bodyTop = head.y + rHead * 0.45, bodyH = Math.max(0, foot.y - bodyTop);
     const poseMeta = typeof stagePoseMeta === 'function' ? stagePoseMeta(pose) : { short: '' };
     const headGlyph = pose !== 'standing' && poseMeta.short ? tr(poseMeta.short) : label;
     let out = `<g data-entity="${esc(ent.id)}" role="button" aria-label="${esc(ent.name)}" tabindex="0" opacity="${dim ? .34 : 1}" class="object-control">`;
-    if (p > 0.08) {
-     out += `<ellipse cx="${foot.x.toFixed(1)}" cy="${foot.y.toFixed(1)}" rx="${(rFoot * 1.15).toFixed(1)}" ry="${(rFoot * (0.62 * p + 1 * (1 - p))).toFixed(1)}" fill="#000000" opacity="${(0.35 * p).toFixed(2)}"/>`;
-    }
-    if (highlight || chosenEnt) {
-     out += `<ellipse cx="${foot.x.toFixed(1)}" cy="${foot.y.toFixed(1)}" rx="${(rFoot * 1.5).toFixed(1)}" ry="${(rFoot * (0.85 * p + 1.25 * (1 - p))).toFixed(1)}" fill="none" stroke="${highlight ? '#e8b959' : '#ffffff'}" stroke-width=".65"/>`;
-    }
-    if (bodyH > 0.6) {
-     out += `<rect x="${(head.x - bodyW / 2).toFixed(1)}" y="${bodyTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bodyH.toFixed(1)}" rx="${(bodyW / 2).toFixed(1)}" fill="${col}" stroke="#1a141280" stroke-width=".4"/>`;
-    }
-    out += `<circle cx="${head.x.toFixed(1)}" cy="${head.y.toFixed(1)}" r="${rHead.toFixed(1)}" fill="${col}" stroke="#fffae8" stroke-width=".48" filter="url(#shadow)"/>`;
+    if (p > 0.08) out += `<ellipse cx="${foot.x.toFixed(1)}" cy="${foot.y.toFixed(1)}" rx="${(rFoot * 1.15).toFixed(1)}" ry="${(rFoot * (0.62 * p + (1 - p))).toFixed(1)}" fill="#000000" opacity="${(0.35 * p).toFixed(2)}"/>`;
+    if (highlight || chosenEnt) out += `<ellipse cx="${foot.x.toFixed(1)}" cy="${foot.y.toFixed(1)}" rx="${(rFoot * 1.5).toFixed(1)}" ry="${(rFoot * (0.85 * p + 1.25 * (1 - p))).toFixed(1)}" fill="none" stroke="${highlight ? '#e8b959' : '#ffffff'}" stroke-width=".65"/>`;
+    if (bodyH > 0.6) out += `<rect x="${(head.x - bodyW / 2).toFixed(1)}" y="${bodyTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bodyH.toFixed(1)}" rx="${(bodyW / 2).toFixed(1)}" fill="${col}" stroke="#1a141280" stroke-width=".4"/>`;
+    out += `<circle cx="${head.x.toFixed(1)}" cy="${head.y.toFixed(1)}" r="${rHead.toFixed(1)}" fill="${col}" stroke="#fffae8" stroke-width=".48"/>`;
     out += `<text x="${head.x.toFixed(1)}" y="${(head.y + 0.1).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-size="${Math.min(rHead * 0.95, rHead * 3.1 / (headGlyph.length || 1)).toFixed(2)}" font-weight="700" pointer-events="none">${esc(headGlyph)}</text>`;
     if (showNamePill || !item.crowded) {
      const fs = Math.max(1.9, Math.min(2.8, 2.5 * head.s));
-     const ny = head.y - rHead - fs * 0.95;
-     out += `<text x="${head.x.toFixed(1)}" y="${ny.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${showNamePill ? '#ffefc4' : '#f2ece2cc'}" stroke="#120e0ecc" stroke-width="${(fs * 0.32).toFixed(2)}" paint-order="stroke" font-size="${fs.toFixed(2)}" font-weight="${showNamePill ? 700 : 500}" pointer-events="none">${esc(ent.name)}</text>`;
+     out += `<text x="${head.x.toFixed(1)}" y="${(head.y - rHead - fs * 0.95).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${showNamePill ? '#ffefc4' : '#f2ece2cc'}" stroke="#120e0ecc" stroke-width="${(fs * 0.32).toFixed(2)}" paint-order="stroke" font-size="${fs.toFixed(2)}" font-weight="${showNamePill ? 700 : 500}" pointer-events="none">${esc(ent.name)}</text>`;
     }
-    out += `</g>`;
-    return out;
+    return out + `</g>`;
    }
   });
  }
 
- // 7c. Handheld props hovering in 2.5D
  for (const pid of q.propIds || []) {
   const en = entity(pid);
   if (!en || C.propKind(en) !== 'hand') continue;
   const st = C.propState(s, q, pid, viewTime);
   if (st.state === 'hidden' || !st.pos) continue;
-  const zLift = (st.state === 'carried' || st.state === 'passing' ? 11.5 : st.onPropId ? 8.2 : 1.5) * p;
-  const pr = project25D(st.pos.x, st.pos.y, zLift, stage, p);
+  const pt = project25DWith(st.pos.x, st.pos.y, (st.state === 'carried' || st.state === 'passing' ? 11.5 : st.onPropId ? 8.2 : 1.5) * p, pr);
   drawQueue.push({
-   depth: pr.depth + 0.12,
+   depth: pt.depth + 0.12,
    render: () => {
-    const r = Math.max(2.0, 2.7 * pr.s);
-    return `<g data-prop-badge="${esc(en.id)}" class="object-control"><circle cx="${(pr.x + (st.state === 'carried' ? r * 1.4 : 0)).toFixed(1)}" cy="${pr.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${safeColor(en.color)}" stroke="#fff7df" stroke-width=".4"/><text x="${(pr.x + (st.state === 'carried' ? r * 1.4 : 0)).toFixed(1)}" y="${(pr.y + 0.08).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-size="${(r * 1.05).toFixed(2)}" pointer-events="none">${esc(en.icon || en.label || '✦')}</text></g>`;
+    const r = Math.max(2.0, 2.7 * pt.s);
+    const cxH = pt.x + (st.state === 'carried' ? r * 1.4 : 0);
+    return `<g data-prop-badge="${esc(en.id)}" class="object-control"><circle cx="${cxH.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${safeColor(en.color)}" stroke="#fff7df" stroke-width=".4"/><text x="${cxH.toFixed(1)}" y="${(pt.y + 0.08).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-size="${(r * 1.05).toFixed(2)}" pointer-events="none">${esc(en.icon || en.label || '✦')}</text></g>`;
    }
   });
  }
 
- drawQueue.sort((a, b) => a.depth - b.depth);
+ drawQueue.sort((a, c) => a.depth - c.depth);
  for (const item of drawQueue) html += item.render();
 
- // 8. Volumetric 3D Spotlight Beam Cone (overhead rig respects stage.audience)
  if (hasLx && !lx.isBlackout && lx.spot > 0.01 && lx.spotPos && p > 0.12) {
   const rig = stage25DRigPoint(stage, b, lx.spotPos);
-  const topRig = project25D(rig.x, rig.y, 44 * p, stage, p);
-  const foot = project25D(lx.spotPos.x, lx.spotPos.y, 0, stage, p);
+  const topRig = project25DWith(rig.x, rig.y, 44 * p, pr);
+  const foot = project25DWith(lx.spotPos.x, lx.spotPos.y, 0, pr);
   const rSpread = Math.max(8, Math.min(b.width, b.height) * 0.14) * foot.s;
   html += `<polygon points="${(topRig.x - 1.4).toFixed(1)},${topRig.y.toFixed(1)} ${(topRig.x + 1.4).toFixed(1)},${topRig.y.toFixed(1)} ${(foot.x + rSpread).toFixed(1)},${foot.y.toFixed(1)} ${(foot.x - rSpread).toFixed(1)},${foot.y.toFixed(1)}" fill="${lx.color}" opacity="${(lx.spot * 0.22 * p).toFixed(3)}" style="mix-blend-mode:screen" pointer-events="none"/>`;
  }
 
- // 9. Audience label along the configured audience side
  const audWorld = stage25DAudiencePoint(stage, b);
- const audPt = project25D(audWorld.x, audWorld.y, -lipH, stage, p);
+ const audPt = project25DWith(audWorld.x, audWorld.y, -lipH, pr);
  html += `<text x="${audPt.x.toFixed(1)}" y="${(audPt.y + 4 * p).toFixed(1)}" text-anchor="middle" font-size="3.1" font-weight="600" fill="${p > 0.4 ? '#a89a82' : '#685d4a'}" letter-spacing=".6" pointer-events="none">${esc(tr('— 观 众 侧 —'))}</text>`;
- html += `</g>`;
- return html;
+ return html + `</g>`;
 }
 
 // =========================================================================
@@ -402,7 +786,7 @@ function currentWorkspaceView() {
  return rehearsal ? 'rehearse' : 'edit';
 }
 
-function triggerElementAnimation(el, className, durationMs = 340) {
+function triggerElementAnimation(el, className, durationMs = 280) {
  if (!el || !canAnimateUI()) return;
  clearTimeout(el._sbAnimTimer);
  el.classList.remove('sb-view-enter-next', 'sb-view-enter-prev', 'sb-subbar-enter', 'sb-pip-enter');
@@ -436,7 +820,7 @@ function syncWorkspaceViewTransitions() {
  const subbar = $('#castSubBar');
  const subbarVisible = Boolean(subbar && !subbar.classList.contains('hidden'));
  if (subbarVisible && !lastCastSubbarVisible) {
-  triggerElementAnimation(subbar, 'sb-subbar-enter', 260);
+  triggerElementAnimation(subbar, 'sb-subbar-enter', 220);
  }
  lastCastSubbarVisible = subbarVisible;
 
@@ -452,7 +836,7 @@ function syncWorkspaceViewTransitions() {
    edit: lastWorkspaceView === 'rehearse' ? $('#stageWrap') : $('.centerpanel'),
    rehearse: lastWorkspaceView === 'edit' ? $('#stageWrap') : $('.centerpanel')
   };
-  triggerElementAnimation(panelMap[view], cls, 300);
+  triggerElementAnimation(panelMap[view], cls, 260);
  }
  lastWorkspaceView = view;
 
@@ -472,17 +856,15 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 
 // =========================================================================
-// 3. Floating Simultaneous-Playback Reference Video PiP + Dual-Origin Sliders
+// 3. Side-Docked Simultaneous-Playback Reference Video + Dual-Origin Sliders
 // =========================================================================
 
 let refPipOpen = false;
-let refPipSize = 'md'; // sm | md | lg
 let refPipMuted = true;
 let refPipMuteManual = false;
 let refPipUrl = null;
 let refPipAssetKey = '';
 let refPipLoadGen = 0;
-let refPipPos = { x: 14, y: 14 };
 let refPipDragging = null; // null | 'video' | 'stage'
 let refPipAnchorVideoTime = 0;
 let refPipMounted = false;
@@ -583,9 +965,21 @@ function refPipVideoDuration() {
 }
 
 function refPipOriginHintText(off) {
- if (off > 0.05) return ui`视频早 ${off.toFixed(1)}s · 走台 00:00 = 视频 ${fmt(off)}`;
- if (off < -0.05) return ui`视频晚 ${Math.abs(off).toFixed(1)}s · 走台 ${fmt(Math.abs(off))} = 视频 00:00`;
- return tr('原点已对齐（0.0s）· 拖动下方双滑块可自由对准');
+ if (off > 0.05) return ui`走台 00:00 = 视频 ${fmt(off)}`;
+ if (off < -0.05) return ui`走台 ${fmt(Math.abs(off))} = 视频 00:00`;
+ return '';
+}
+
+function syncStageCompanionLayout() {
+ const comp = $('#stageCompanion');
+ if (!comp) return;
+ const vidVisible = !$('#refVideoPip')?.classList?.contains('hidden');
+ const lyrVisible = !$('#lyricsDock')?.classList?.contains('hidden');
+ comp.classList.toggle('hidden', !vidVisible && !lyrVisible);
+ comp.classList.toggle('has-video', vidVisible);
+ comp.classList.toggle('video-only', vidVisible && !lyrVisible);
+ comp.classList.toggle('has-both', vidVisible && lyrVisible);
+ $('#stageAndLyrics')?.classList?.toggle('companion-video', vidVisible);
 }
 
 function updateRefPipReadouts() {
@@ -605,12 +999,14 @@ function updateRefPipReadouts() {
 
  setText($('#refPipTitleText'), q?.rehearsalVideo?.name || tr('参考视频'));
  setText($('#refPipOffsetVal'), offLabel);
- setText($('#refPipOriginHint'), refPipOriginHintText(off));
  setText($('#refPipMuteBtn'), refPipMuted ? '🔇' : '🔊');
- const activePlay = playing || playStarting || !!countdownTimer;
- setText($('#refPipPlayBtn'), activePlay ? 'Ⅱ' : '▶');
- const szBtn = $('#refVideoPip')?.querySelector?.('[data-action="pip-size"]');
- if (szBtn) setText(szBtn, refPipSize === 'sm' ? tr('中') : refPipSize === 'md' ? tr('大') : tr('小'));
+
+ const hintEl = $('#refPipOriginHint');
+ const hintText = refPipOriginHintText(off);
+ if (hintEl) {
+  setText(hintEl, hintText);
+  hintEl.classList.toggle('hidden', !hintText);
+ }
 
  setText($('#refPipVideoTime'), fmt(vDisplay));
  setText($('#refPipStageTime'), fmt(current));
@@ -651,12 +1047,7 @@ function syncRefPipVideo(forceSeek = false) {
  v.muted = refPipMuted;
  v.playbackRate = rate;
 
- if (refPipDragging === 'video') {
-  try { v.pause(); } catch {}
-  updateRefPipReadouts();
-  return;
- }
- if (refPipDragging === 'stage') {
+ if (refPipDragging === 'video' || refPipDragging === 'stage') {
   try { v.pause(); } catch {}
   updateRefPipReadouts();
   return;
@@ -699,16 +1090,14 @@ function mountRefPipDOM(host) {
  const q = song();
  const off = getRefPipOffset();
  const offLabel = (off >= 0 ? '+' : '') + off.toFixed(1) + 's';
- const sizeLabel = refPipSize === 'sm' ? tr('中') : refPipSize === 'md' ? tr('大') : tr('小');
  const vDur = refPipVideoDuration();
  const sDur = Math.max(1, time());
- const activePlay = playing || playStarting || !!countdownTimer;
- host.innerHTML = `<div class="ref-pip-head" id="refPipDrag">
+ const hintText = refPipOriginHintText(off);
+ host.innerHTML = `<div class="ref-dock-head">
   <span class="ref-pip-title" id="refPipTitleText">${esc(q?.rehearsalVideo?.name || tr('参考视频'))}</span>
   <div class="ref-pip-btns">
-   <button type="button" class="tiny" id="refPipPlayBtn" data-action="play" title="${esc(tr('播放 / 暂停（空格）'))}">${activePlay ? 'Ⅱ' : '▶'}</button>
-   <button type="button" class="tiny" data-action="pip-size" title="${esc(tr('切换浮窗尺寸'))}">${esc(sizeLabel)}</button>
-   <button type="button" class="tiny" data-action="pip-mute" id="refPipMuteBtn">${refPipMuted ? '🔇' : '🔊'}</button>
+   <button type="button" class="tiny" data-action="pip-replace" title="${esc(tr('更换视频'))}">${esc(tr('更换'))}</button>
+   <button type="button" class="tiny" data-action="pip-mute" id="refPipMuteBtn" aria-label="${esc(tr('切换静音'))}">${refPipMuted ? '🔇' : '🔊'}</button>
    <button type="button" class="tiny" data-action="pip-close" aria-label="${esc(tr('关闭'))}">×</button>
   </div>
  </div>
@@ -717,53 +1106,30 @@ function mountRefPipDOM(host) {
   <div id="refPipWaitBadge" class="ref-pip-wait hidden" role="status"></div>
  </div>
  <div class="ref-pip-origins">
-  <div id="refPipOriginHint" class="ref-pip-origin-hint">${esc(refPipOriginHintText(off))}</div>
+  <div class="ref-origin-top">
+   <span class="ref-origin-title">${esc(tr('对齐原点'))}</span>
+   <strong id="refPipOffsetVal" class="ref-offset-pill">${offLabel}</strong>
+   <div class="ref-offset-nudge">
+    <button type="button" class="tiny" data-action="pip-off:-0.1">−0.1</button>
+    <button type="button" class="tiny" data-action="pip-off:0.1">+0.1</button>
+    <button type="button" class="tiny" data-action="pip-off:0">${esc(tr('归零'))}</button>
+   </div>
+  </div>
   <label class="ref-pip-origin-row" title="${esc(tr('自由拖动视频时间，走台本画面保持不动'))}">
-   <span class="ref-pip-origin-lbl">${esc(tr('视频原点'))}</span>
+   <span class="ref-pip-origin-lbl">${esc(tr('视频'))}</span>
    <input type="range" id="refPipVideoSlider" min="0" max="${vDur}" step="0.05" value="${Math.max(0, Math.min(vDur, current + off))}" aria-label="${esc(tr('视频原点'))}">
    <output id="refPipVideoTime">${fmt(Math.max(0, current + off))}</output>
   </label>
   <label class="ref-pip-origin-row" title="${esc(tr('自由拖动走台本时间，视频画面保持不动'))}">
-   <span class="ref-pip-origin-lbl">${esc(tr('走台原点'))}</span>
+   <span class="ref-pip-origin-lbl">${esc(tr('走台'))}</span>
    <input type="range" id="refPipStageSlider" min="0" max="${sDur}" step="0.05" value="${Math.min(sDur, current)}" aria-label="${esc(tr('走台原点'))}">
    <output id="refPipStageTime">${fmt(current)}</output>
   </label>
- </div>
- <div class="ref-pip-sync">
-  <span>${esc(tr('偏移'))} <strong id="refPipOffsetVal">${offLabel}</strong></span>
-  <button type="button" class="tiny" data-action="pip-off:-1">−1s</button>
-  <button type="button" class="tiny" data-action="pip-off:-0.1">−0.1</button>
-  <button type="button" class="tiny" data-action="pip-off:0">${esc(tr('归零'))}</button>
-  <button type="button" class="tiny" data-action="pip-off:0.1">+0.1</button>
-  <button type="button" class="tiny" data-action="pip-off:1">+1s</button>
+  <div id="refPipOriginHint" class="ref-pip-origin-hint ${hintText ? '' : 'hidden'}">${esc(hintText)}</div>
  </div>`;
 
  refPipMounted = true;
  refPipMountedLang = StageI18n.language;
-
- const dragHead = $('#refPipDrag');
- if (dragHead) {
-  dragHead.onpointerdown = ev => {
-   if (ev.target?.closest?.('button')) return;
-   ev.preventDefault();
-   const wrap = $('#stageWrap');
-   const maxX = Math.max(8, (wrap?.clientWidth || 800) - (host.clientWidth || 310) - 8);
-   const maxY = Math.max(8, (wrap?.clientHeight || 500) - (host.clientHeight || 260) - 8);
-   const startX = ev.clientX, startY = ev.clientY, orig = { ...refPipPos };
-   const onMove = mv => {
-    refPipPos.x = Math.max(8, Math.min(maxX, orig.x - (mv.clientX - startX)));
-    refPipPos.y = Math.max(8, Math.min(maxY, orig.y - (mv.clientY - startY)));
-    host.style.right = refPipPos.x + 'px';
-    host.style.bottom = refPipPos.y + 'px';
-   };
-   const onUp = () => {
-    document.removeEventListener('pointermove', onMove);
-    document.removeEventListener('pointerup', onUp);
-   };
-   document.addEventListener('pointermove', onMove);
-   document.addEventListener('pointerup', onUp, { once: true });
-  };
- }
 
  const player = $('#refPipPlayer');
  if (player) {
@@ -839,32 +1205,31 @@ function renderRefPip() {
   toggleBtn.classList.remove('hidden');
   toggleBtn.classList.toggle('selected', refPipOpen && hasVid);
   toggleBtn.setAttribute('aria-pressed', String(refPipOpen && hasVid));
-  setText(toggleBtn, hasVid ? tr('同步视频') : tr('导入同步视频'));
+  setText(toggleBtn, tr('视频'));
   toggleBtn.title = hasVid
-   ? tr('同时播放排练视频与走台，可自由拉视频和走台本原点')
-   : tr('导入排练视频并与走台画面同步播放');
+   ? tr('在舞台旁同步显示排练视频，可自由对齐双原点')
+   : tr('导入排练视频并在舞台旁同步播放');
  }
- if (!host) return;
+ if (!host) { syncStageCompanionLayout(); return; }
  const showNow = Boolean(refPipOpen && hasVid && !singing && !songVideoOpen && !reminderOpen && !(typeof showModeOpen !== 'undefined' && showModeOpen));
  if (!showNow) {
   refPipWasVisible = false;
   host.classList.add('hidden');
   const existing = $('#refPipPlayer');
   if (existing) try { existing.pause(); } catch {}
+  syncStageCompanionLayout();
   return;
  }
  syncRefPipDefaultMute();
  host.classList.remove('hidden');
- host.dataset.size = refPipSize;
- host.style.right = refPipPos.x + 'px';
- host.style.bottom = refPipPos.y + 'px';
+ syncStageCompanionLayout();
 
  if (!refPipMounted || refPipMountedLang !== StageI18n.language) {
   mountRefPipDOM(host);
  }
  if (!refPipWasVisible) {
   refPipWasVisible = true;
-  triggerElementAnimation(host, 'sb-pip-enter', 260);
+  triggerElementAnimation(host, 'sb-pip-enter', 220);
  }
  updateRefPipReadouts();
 
@@ -923,90 +1288,110 @@ async function toggleSingRecorder() {
   renderSinging();
   return;
  }
- if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-  toast(tr('当前环境不支持本机麦克风录音。'));
+ if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+  toast(tr('当前环境不支持本地麦克风录音。'));
   return;
  }
  try {
-  singRecordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  singRecordStream = stream;
   singRecordChunks = [];
-  singRecorder = new MediaRecorder(singRecordStream);
-  singRecorder.ondataavailable = ev => { if (ev.data?.size) singRecordChunks.push(ev.data); };
-  singRecorder.onstop = () => {
+  const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(m => MediaRecorder.isTypeSupported?.(m)) || '';
+  const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  rec.ondataavailable = ev => { if (ev.data?.size) singRecordChunks.push(ev.data); };
+  rec.onstop = () => {
    stopSingRecordingTracks();
-   singRecordingActive = false;
    if (singRecordChunks.length) {
     if (singRecordBlobUrl) try { URL.revokeObjectURL(singRecordBlobUrl); } catch {}
-    singRecordBlobUrl = URL.createObjectURL(new Blob(singRecordChunks, { type: singRecorder?.mimeType || 'audio/webm' }));
+    const blob = new Blob(singRecordChunks, { type: rec.mimeType || 'audio/webm' });
+    singRecordBlobUrl = URL.createObjectURL(blob);
    }
+   singRecordingActive = false;
+   singRecorder = null;
    renderSinging();
   };
-  singRecorder.start();
+  singRecorder = rec;
   singRecordingActive = true;
+  rec.start();
+  toast(tr('正在本地录音自查（仅存内存，随时可回听或清空）。'));
   renderSinging();
-  toast(tr('正在本机录音（仅留在本地内存，不上传）。'));
- } catch (err) {
+ } catch {
   stopSingRecordingTracks();
-  singRecordingActive = false;
-  toast(tr('未能打开麦克风权限，请检查系统设置。'));
+  toast(tr('无法访问麦克风，请检查系统录音权限。'));
  }
 }
 
-function singingExtrasBarHTML() {
- const myOnlyBtn = `<button type="button" id="singMyOnlyBtn" class="${singingMyOnly ? 'selected' : ''}" data-action="sing-my-only" aria-pressed="${singingMyOnly}">${esc(tr('仅看我的唱段'))}</button>`;
- const printBtn = `<button type="button" data-action="sing-print-script">${esc(tr('打印个人台本'))}</button>`;
- const recBtn = `<button type="button" class="${singRecordingActive ? 'danger' : ''}" data-action="sing-record">${esc(tr(singRecordingActive ? '■ 停止录音' : '● 自录回听'))}</button>`;
- const playback = singRecordBlobUrl ? `<span class="sing-rec-player"><audio controls src="${esc(singRecordBlobUrl)}"></audio><button type="button" class="tiny danger" data-action="sing-record-clear" title="${esc(tr('删除录音'))}">×</button></span>` : '';
- return `${myOnlyBtn}${printBtn}${recBtn}${playback}`;
+function singExtrasToolbarHTML() {
+ const recBtn = singRecordingActive
+  ? `<button type="button" class="danger" data-action="sing-record">${esc(tr('■ 停止录音'))}</button>`
+  : `<button type="button" data-action="sing-record" title="${esc(tr('离线录一段自己的演唱马上回听'))}">${esc(tr('● 录音自查'))}</button>`;
+ const playback = singRecordBlobUrl
+  ? `<span class="sing-rec-player"><audio controls src="${singRecordBlobUrl}"></audio><button type="button" class="tiny" data-action="sing-record-clear" title="${esc(tr('清除录音'))}">×</button></span>`
+  : '';
+ return `<button type="button" class="${singingMyOnly ? 'selected' : ''}" data-action="sing-my-only" aria-pressed="${singingMyOnly}">${esc(tr('仅看我的唱段'))}</button>
+  ${recBtn}${playback}
+  <button type="button" data-action="sing-print-script">${esc(tr('打印个人台本'))}</button>`;
+}
+
+function singingRoleDisplayName(s, roleId) {
+ if (!roleId) return '';
+ if (String(roleId).startsWith('tag:')) return String(roleId).slice(4);
+ return displayName(entity(roleId));
 }
 
 function printPersonalSingingScript() {
  const s = show(), q = song();
  if (!s || !q) return;
- const list = sortedSingingLyrics();
- if (!list.length) { toast(tr('本曲还没有歌词可打印。')); return; }
- const roleMap = new Map((typeof singingRoleOptions === 'function' ? singingRoleOptions() : []).map(r => [r.id, r.name]));
- const resolveRoleName = id => roleMap.get(id) || (id?.startsWith?.('tag:') ? id.slice(4) : displayName(entity(id)));
- const roleNames = singingRoles.map(resolveRoleName).join(' / ') || tr('全部角色');
- const rows = list.filter(line => !singingMyOnly || singingLineIsMine(line)).map(line => {
-  const mine = singingLineIsMine(line);
-  const note = singingNotes.get(line.id)?.text || '';
-  const singers = line.speakerIds?.map(resolveRoleName).join(' / ') || '';
+ const roles = singingRoles.length ? singingRoles : [];
+ const roleNames = roles.length ? roles.map(id => singingRoleDisplayName(s, id)).join(' · ') : tr('全体角色');
+ const lines = [...(q.lyrics || [])].sort((a, b) => a.start - b.start);
+ const rows = lines.map(l => {
+  const segs = typeof lyricSegments === 'function' ? lyricSegments(l) : [];
+  const mine = typeof lyricMatchesRoles === 'function' ? lyricMatchesRoles(l, roles) : false;
+  const note = typeof lyricPracticeNote === 'function' ? lyricPracticeNote(l.id) : '';
+  const who = segs.map(g => g.tag).filter(Boolean).join(' / ');
   return `<div class="script-row ${mine ? 'is-mine' : ''}">
-   <time>${fmt(line.start)}</time>
+   <time>${fmt(l.start)}</time>
    <div class="script-body">
-    <div class="script-line">${mine ? '<span class="mine-tag">' + esc(tr('我的词')) + '</span> ' : ''}${esc(line.text)}</div>
-    ${singers ? `<div class="script-who">${esc(singers)}</div>` : ''}
-    ${note ? `<div class="script-note">${esc(tr('笔记'))}：${esc(note)}</div>` : ''}
+    ${mine ? `<span class="mine-tag">${esc(tr('我的唱段'))}</span>` : ''}
+    ${who ? `<span class="script-who">[${esc(who)}]</span>` : ''}
+    <div class="script-text">${esc(l.text || '')}</div>
+    ${note ? `<div class="script-note">${esc(tr('批注'))}：${esc(note)}</div>` : ''}
    </div>
   </div>`;
  }).join('');
- const previewHTML = `<div class="personal-script-sheet">
-  <div class="script-head"><h3>${esc(s.title)} · ${esc(q.title)}</h3><p class="muted">${esc(tr('角色'))}：${esc(roleNames)}${singingMyOnly ? ' · ' + esc(tr('仅我的唱段')) : ''}</p></div>
-  <div class="script-lines">${rows || `<p class="muted">${esc(tr('还没有标出你的唱段。'))}</p>`}</div>
-  <div class="dialogactions"><button type="button" class="gold" id="printScriptNow">${esc(tr('打印 / 存为 PDF'))}</button></div>
- </div>`;
- modal(tr('个人唱词台本'), previewHTML);
- const btn = $('#printScriptNow');
- if (btn) {
-  btn.onclick = () => {
-   const docHTML = `<!doctype html><html lang="${StageI18n.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(q.title)} - ${esc(roleNames)}</title>
-    <style>body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;max-width:740px;margin:28px auto;padding:0 20px;color:#1b1917;line-height:1.65}h1{font-size:22px;margin:0 0 4px}.meta{color:#666;font-size:13px;margin:0 0 18px;padding-bottom:10px;border-bottom:1px solid #ddd}.script-row{display:flex;gap:14px;padding:7px 10px;border-bottom:1px solid #eee}.script-row.is-mine{background:#fdf6e3;border-left:4px solid #b58326;font-weight:600}time{font-family:monospace;color:#777;min-width:52px;font-size:12px;padding-top:3px}.mine-tag{display:inline-block;padding:1px 6px;border-radius:4px;background:#b58326;color:#fff;font-size:11px;margin-right:4px}.script-who{font-size:12px;color:#666;font-weight:400}.script-note{font-size:12px;color:#8c4a1d;margin-top:2px;font-weight:400}.print-bar{margin-bottom:14px}.print-bar button{padding:8px 14px;border-radius:6px;border:1px solid #ccc;background:#f8f5ee;cursor:pointer}@media print{.print-bar{display:none}body{max-width:none;margin:0;padding:0}@page{size:auto;margin:16mm}}</style>
-    </head><body><div class="print-bar"><button onclick="window.print()">${esc(tr('打印 / 存为 PDF'))}</button></div><h1>${esc(s.title)} · ${esc(q.title)}</h1><p class="meta">${esc(tr('角色'))}：${esc(roleNames)}</p>${rows}</body></html>`;
-   const w = window.StagebookDesktop ? null : window.open?.('', '_blank', 'width=820,height=920');
-   if (!w) {
-    if (typeof download === 'function') {
-     const safeName = [s.title, q.title, roleNames].join('-').replace(/[\\/:*?"<>|]/g, '-');
-     download(new Blob([docHTML], { type: 'text/html;charset=utf-8' }), safeName + '.html');
-    } else {
-     window.print?.();
-    }
-    return;
+
+ modal(tr('个人唱词台本'), `<div class="personal-script-sheet">
+  <p class="muted">${esc(s.title)} · ${esc(q.title)} · <strong>${esc(roleNames)}</strong></p>
+  <div class="script-lines">${rows || `<p class="empty">${esc(tr('本曲目还没有歌词。'))}</p>`}</div>
+  <div class="dialogactions">
+   <button type="button" data-close>${esc(tr('关闭'))}</button>
+   <button type="button" class="gold" id="printPersonalScriptBtn">${esc(tr('打印 / 存为 PDF'))}</button>
+  </div>
+ </div>`);
+
+ const printBtn = $('#printPersonalScriptBtn');
+ if (printBtn) {
+  printBtn.onclick = () => {
+   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(q.title)} — ${esc(roleNames)}</title>
+   <style>body{font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;max-width:740px;margin:28px auto;color:#1a1815;padding:0 18px}
+   h1{font-size:20px;margin:0 0 4px}p.meta{color:#666;margin:0 0 18px;font-size:13px}
+   .script-row{display:flex;gap:12px;padding:8px 10px;border-bottom:1px solid #e6e0d5}
+   .script-row.is-mine{background:#fef7e0;border-left:4px solid #c99a3a;font-weight:600}
+   time{color:#7a6f5d;font:12px/1.6 monospace;min-width:52px}
+   .mine-tag{display:inline-block;font-size:11px;padding:1px 5px;border-radius:4px;background:#c99a3a;color:#fff;margin-right:6px}
+   .script-who{color:#7a6f5d;font-size:12px;margin-right:4px}
+   .script-note{color:#9a6b18;font-size:12px;margin-top:3px;font-weight:400}
+   @media print{body{margin:12mm auto}}</style></head><body>
+   <h1>${esc(q.title)}</h1><p class="meta">${esc(s.title)} · ${esc(roleNames)}</p>${rows}</body></html>`;
+   const w = typeof window !== 'undefined' ? window.open?.('', '_blank', 'width=820,height=920') : null;
+   if (w) {
+    w.document.open(); w.document.write(html); w.document.close();
+    setTimeout(() => { try { w.print(); } catch {} }, 150);
+   } else {
+    download(`${safeFile(q.title)}-${safeFile(roleNames)}.html`, new Blob([html], { type: 'text/html;charset=utf-8' }));
+    toast(tr('已导出可打印 HTML 台本，浏览器打开即可打印 PDF。'));
    }
-   w.document.write(docHTML);
-   w.document.close();
-   w.focus();
-   w.print();
   };
  }
 }
@@ -1028,13 +1413,13 @@ function stageExtrasAction(a) {
   renderAll();
   return true;
  }
- if (a === 'pip-close') {
-  refPipOpen = false;
-  renderRefPip();
+ if (a === 'pip-replace') {
+  if (typeof songVideoPick !== 'undefined') songVideoPick = { s: show(), q: song(), openPip: true };
+  $('#songVideoInput')?.click?.();
   return true;
  }
- if (a === 'pip-size') {
-  refPipSize = refPipSize === 'sm' ? 'md' : refPipSize === 'md' ? 'lg' : 'sm';
+ if (a === 'pip-close') {
+  refPipOpen = false;
   renderRefPip();
   return true;
  }

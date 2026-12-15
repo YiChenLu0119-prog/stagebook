@@ -267,12 +267,10 @@ function renderShowMode() {
    </div>
    <div class="show-top-actions">
     <button type="button" id="showPlayBtn" class="gold" data-action="show-play">${esc(tr(playing ? '暂停' : '开演'))}</button>
-    <button type="button" id="showJoinBtn" data-action="show-join" ${!nextEntry || showModeLocked ? 'disabled' : ''} title="${esc(tr('从本曲末尾 5 秒开始试听并无缝接下一首'))}">${esc(tr('试听转场 (-5s)'))}</button>
-    <button type="button" id="showPrerollBtn" data-action="show-preroll" ${showModeLocked ? 'disabled' : ''}>${esc(tr('预演此灯 (-5s)'))}</button>
-    <button type="button" data-action="mixer">${esc(tr('🎛 混音台'))}</button>
+    <button type="button" data-action="mixer">${esc(tr('混音台'))}</button>
     <button type="button" id="showLockBtn" data-action="show-lock" aria-pressed="${showModeLocked}">${esc(tr(showModeLocked ? '解锁演出' : '演出锁定'))}</button>
     <button type="button" id="showFullscreen" data-action="show-fullscreen">${esc(tr('全屏'))}</button>
-    <button type="button" data-action="show-exit">${esc(tr('返回工作区'))}</button>
+    <button type="button" class="show-exit-btn" data-action="show-exit">${esc(tr('返回工作区'))}</button>
    </div>
   </div>
   <div class="show-rail-wrap">
@@ -293,13 +291,14 @@ function renderShowMode() {
     <div class="show-song-list">${listHTML}</div>
    </aside>
    <section class="show-col-stage">
-    <div id="showLightHero" class="show-light-hero">
+    <div id="showLightHero" class="show-light-hero is-idle">
      <div class="show-light-signal"><span id="showLxPhase">${esc(tr('灯光提示'))}</span><strong id="showLxTimer">—</strong></div>
      <div class="show-light-detail">
       <div class="show-light-line1"><i id="showLxColor"></i><strong id="showLxTitle"></strong><span id="showLxAction"></span></div>
       <div id="showLxSpec" class="show-light-spec"></div>
       <div id="showLxLyric" class="show-light-lyric"></div>
      </div>
+     <button type="button" id="showPrerollBtn" class="tiny show-lx-preroll hidden" data-action="show-preroll" ${showModeLocked ? 'disabled' : ''}>${esc(tr('预演 -5s'))}</button>
     </div>
     <div class="show-stage-box"><svg id="showStage" aria-label="${esc(tr('全场联排舞台预览'))}"></svg></div>
    </section>
@@ -307,18 +306,18 @@ function renderShowMode() {
     <div class="show-card">
      <div class="show-card-head"><span>${esc(tr(nextEntry ? '下一首接入' : '压轴曲目'))}</span><small id="showSongRemain">—</small></div>
      <strong>${esc(nextEntry ? nextEntry.title : tr('本曲为全场最后一首'))}</strong>
-     ${nextEntry ? `<button type="button" class="full" data-action="show-join" ${showModeLocked ? 'disabled' : ''}>${esc(tr('跳到末尾 5 秒试听转场'))}</button>` : ''}
+     ${nextEntry ? `<button type="button" id="showJoinBtn" class="full" data-action="show-join" ${showModeLocked ? 'disabled' : ''}>${esc(tr('试听转场 (-5s)'))}</button>` : ''}
     </div>
     <div class="show-card">
      <div class="show-card-head"><span>${esc(tr('当前走位'))}</span><small id="showStepIdx"></small></div>
      <strong id="showStepName">—</strong>
      <small id="showStepNext" class="muted"></small>
     </div>
-    <div class="show-card">
+    <div id="showLaterCard" class="show-card hidden">
      <div class="show-card-head"><span>${esc(tr('后续灯光预告'))}</span><small>${sheet.cues.length ? esc(ui`全场 ${sheet.cues.length} 条`) : ''}</small></div>
      <div id="showLaterLights" class="show-later-list"></div>
     </div>
-    <div class="show-card">
+    <div id="showPropCard" class="show-card hidden">
      <div class="show-card-head"><span>${esc(tr('当前随身道具'))}</span></div>
      <div id="showPropSummary" class="show-prop-list"></div>
     </div>
@@ -373,14 +372,16 @@ function updateShowModeLive() {
  const call = computeShowLightCall(sheet, idx, current, playing, rate, showStartAt);
  const hero = $('#showLightHero');
  hero.dataset.phase = call.phase;
- const phaseText = call.phase === 'go' ? tr('立即执行') : call.phase === 'ready' ? tr('准备切灯') : call.target ? tr('下一灯光') : tr('灯光待命');
+ const tCue = call.target;
+ hero.classList.toggle('is-idle', !tCue);
+ $('#showPrerollBtn')?.classList.toggle('hidden', !tCue || showModeLocked);
+ const phaseText = call.phase === 'go' ? tr('立即执行') : call.phase === 'ready' ? tr('准备切灯') : tCue ? tr('下一灯光') : tr('灯光待命');
  setText($('#showLxPhase'), phaseText);
  setText($('#showLxTimer'), call.phase === 'go'
   ? 'GO'
-  : !call.target
+  : !tCue
    ? '—'
    : call.remaining >= 60 ? showClock(call.remaining) : (Math.ceil(call.remaining * 10) / 10).toFixed(1) + 's');
- const tCue = call.target;
  if ($('#showLxColor')) {
   $('#showLxColor').style.background = !tCue ? 'transparent' : tCue.desk.action === 'blackout' ? '#141318' : tCue.desk.color;
   $('#showLxColor').classList.toggle('hidden', !tCue);
@@ -393,15 +394,16 @@ function updateShowModeLive() {
   : '');
  setText($('#showLxSpec'), tCue
   ? `${tr('面光')} ${tCue.desk.foh}% · ${tr('染色')} ${tCue.desk.wash}%（${lightingZonesSummary(tCue.desk.zones)}）· ${tr('追光')} ${lightingTargetLabel(tCue.desk, s)}${tCue.desk.fader ? ' · ' + tr('推杆') + ' ' + tCue.desk.fader : ''}`
-  : tr('可在「控台」中编排各曲目灯光提示。'));
+  : '');
  setText($('#showLxLyric'), tCue?.lyric ? `♪ “${tCue.lyric.text}”` : (tCue?.desk.note || ''));
  // Later cues list
  if ($('#showLaterLights')) {
   const startIdx = tCue ? sheet.cues.indexOf(tCue) + 1 : 0;
   const upcoming = tCue ? sheet.cues.slice(startIdx, startIdx + 3) : [];
+  $('#showLaterCard')?.classList.toggle('hidden', !upcoming.length);
   const nextLater = upcoming.length
    ? upcoming.map(c => `<div class="show-later-row"><i style="background:${c.desk.action === 'blackout' ? '#141318' : esc(c.desk.color)}"></i><span><b>${esc(c.cue.text)}</b><small>${c.songIndex === idx ? '' : String(c.songIndex + 1).padStart(2, '0') + ' · '}${fmt(c.at)}</small></span></div>`).join('')
-   : `<small class="muted">${esc(tr('没有更多灯光预告'))}</small>`;
+   : '';
   if (nextLater !== showLaterHTML) {
    $('#showLaterLights').innerHTML = nextLater;
    showLaterHTML = nextLater;
@@ -422,9 +424,10 @@ function updateShowModeLive() {
  // Handheld props summary
  if ($('#showPropSummary')) {
   const handProps = (q.propIds || []).map(id => entity(id)).filter(p => p && C.propKind(p) === 'hand');
+  $('#showPropCard')?.classList.toggle('hidden', !handProps.length);
   const nextProps = handProps.length
    ? handProps.map(p => `<div class="show-prop-row"><b>${esc(p.icon || '✦')} ${esc(p.name)}</b><span>${typeof propStatusSummary === 'function' ? propStatusSummary(q, p, current) : ''}</span></div>`).join('')
-   : `<small class="muted">${esc(tr('本曲没有随身道具'))}</small>`;
+   : '';
   if (nextProps !== showPropHTML) {
    $('#showPropSummary').innerHTML = nextProps;
    showPropHTML = nextProps;

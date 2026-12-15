@@ -2309,5 +2309,17 @@
   "自由拖动视频时间，走台本画面保持不动": "Ajusta libremente el origen del video sin mover el escenario",
   "自由拖动走台本时间，视频画面保持不动": "Ajusta libremente el origen del escenario manteniendo fijo el video",
   "同步视频 / 原点对齐": "Video sincronizado / Alinear orígenes",
-  "同步 视频 浮窗 画中画 原点 对齐 偏移 同时播放": "sincronizar video flotante pip origen alinear desfase reproduccion simultanea"
+  "同步 视频 浮窗 画中画 原点 对齐 偏移 同时播放": "sincronizar video flotante pip origen alinear desfase reproduccion simultanea",
+  "视频": "Video",
+  "走台": "Escena",
+  "切换静音": "Alternar silencio",
+  "对齐原点": "Alinear orígenes",
+  "走台 00:00 = 视频 {0}": "Escena 00:00 = Video {0}",
+  "走台 {0} = 视频 00:00": "Escena {0} = Video 00:00",
+  "在舞台旁同步显示排练视频，可自由对齐双原点": "Muestra el video junto al escenario y alinea ambos orígenes",
+  "导入排练视频并在舞台旁同步播放": "Importa un video de ensayo para reproducirlo junto al escenario",
+  "混音台": "Mezcla",
+  "混音 ({0})": "Mezcla ({0})",
+  "预演 -5s": "Ensayar -5s",
+  "预设库": "Presets"
 }

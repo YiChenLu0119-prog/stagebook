@@ -409,7 +409,7 @@ const StagebookMixer = (() => {
   const count = attachedStemKinds(q).length;
   const active = isStemsActive(q);
   btn.classList.toggle('selected', active);
-  setText(btn, count ? ui`🎛 混音 (${count})` : tr('🎛 混音台'));
+  setText(btn, count ? ui`混音 (${count})` : tr('混音台'));
   btn.title = active
    ? tr('多轨混音已启用，点击打开混音台')
    : tr('导入主唱 / 和声 / 伴奏本地分轨，支持静音、独奏与防爆音均衡');
