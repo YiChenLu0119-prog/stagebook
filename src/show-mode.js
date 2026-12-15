@@ -9,7 +9,29 @@ let showModeLocked = false;
 let showReadinessExpanded = false;
 let showStartAt = 0;
 let showAdvancing = false;
+let showPlayGen = 0;
 let showRenderKey = '';
+let showCacheKey = '';
+let showLineupCache = null;
+let showSheetCache = null;
+let showLaterHTML = '';
+let showPropHTML = '';
+
+function cancelShowPendingPlayback() {
+ showPlayGen++;
+ showAdvancing = false;
+}
+
+function getShowLineupAndSheet(s = show()) {
+ const stemDur = typeof StagebookMixer !== 'undefined' ? StagebookMixer.stemDuration() : 0;
+ const key = JSON.stringify([s?.id, songId, editVersion, audioDuration, stemDur]);
+ if (key !== showCacheKey || !showLineupCache || !showSheetCache) {
+  showCacheKey = key;
+  showLineupCache = buildShowLineup(s);
+  showSheetCache = buildShowCueSheet(s, showLineupCache);
+ }
+ return { lineup: showLineupCache, sheet: showSheetCache };
+}
 
 function showClock(sec) {
  const s = Math.max(0, Math.round(Number(sec) || 0));
@@ -129,7 +151,7 @@ function openShowMode() {
 function leaveShowMode() {
  if (!showModeOpen) return;
  showModeOpen = false;
- showAdvancing = false;
+ cancelShowPendingPlayback();
  pause();
  void exitShowFullscreen();
 }
@@ -203,8 +225,7 @@ function renderShowMode() {
  if (!showModeOpen || !panel) return;
  const s = show(), q = song();
  if (!s || !q) return;
- const lineup = buildShowLineup(s);
- const sheet = buildShowCueSheet(s, lineup);
+ const { lineup, sheet } = getShowLineupAndSheet(s);
  const readiness = showReadinessSummary(s, lineup);
  const idx = Math.max(0, lineup.entries.findIndex(e => e.id === q.id));
  const entry = lineup.entries[idx] || lineup.entries[0];
@@ -213,6 +234,8 @@ function renderShowMode() {
  const structKey = JSON.stringify([s.id, q.id, s.songs.length, showModeLocked, showReadinessExpanded, StageI18n.language, lineup.entries.map(e => [e.id, e.duration, e.cueCount, e.lightCount, e.hasAudio, e.rushCount])]);
  if (structKey !== showRenderKey) {
   showRenderKey = structKey;
+  showLaterHTML = '';
+  showPropHTML = '';
   const listHTML = lineup.entries.map((row, i) => {
    const isCurrent = i === idx;
    const isPast = i < idx;
@@ -325,8 +348,7 @@ function updateShowModeLive() {
  if (!showModeOpen) return;
  const s = show(), q = song();
  if (!s || !q || !$('#showLightHero')) return;
- const lineup = buildShowLineup(s);
- const sheet = buildShowCueSheet(s, lineup);
+ const { lineup, sheet } = getShowLineupAndSheet(s);
  const idx = Math.max(0, lineup.entries.findIndex(e => e.id === q.id));
  const entry = lineup.entries[idx];
  if (!entry) return;
@@ -337,58 +359,53 @@ function updateShowModeLive() {
  if (segFill) segFill.style.width = pct.toFixed(2) + '%';
  const scrub = $('#showScrubber');
  if (scrub && !scrub.matches?.(':active')) scrub.value = String(elapsed);
- if ($('#showElapsed')) $('#showElapsed').textContent = showClock(elapsed);
- if ($('#showSongClock')) $('#showSongClock').textContent = fmt(current);
- if ($('#showSongRemain')) $('#showSongRemain').textContent = showClock(remain);
+ const activePlay = playing || playStarting || !!countdownTimer || showAdvancing;
+ setText($('#showElapsed'), showClock(elapsed));
+ setText($('#showSongClock'), fmt(current));
+ setText($('#showSongRemain'), showClock(remain));
  if ($('#showStatusPill')) {
-  $('#showStatusPill').textContent = tr(playing ? '演出中' : current > 0 ? '暂停' : '待场');
-  $('#showStatusPill').classList.toggle('is-live', playing);
+  setText($('#showStatusPill'), tr(activePlay ? '演出中' : current > 0 ? '暂停' : '待场'));
+  $('#showStatusPill').classList.toggle('is-live', activePlay);
  }
- if ($('#showPlayBtn')) $('#showPlayBtn').textContent = tr(playing ? '暂停' : current > 0 ? '继续' : '开演');
+ setText($('#showPlayBtn'), tr(activePlay ? '暂停' : current > 0 ? '继续' : '开演'));
 
  // Lighting Calling prompter
  const call = computeShowLightCall(sheet, idx, current, playing, rate, showStartAt);
  const hero = $('#showLightHero');
  hero.dataset.phase = call.phase;
  const phaseText = call.phase === 'go' ? tr('立即执行') : call.phase === 'ready' ? tr('准备切灯') : call.target ? tr('下一灯光') : tr('灯光待命');
- if ($('#showLxPhase')) $('#showLxPhase').textContent = phaseText;
- if ($('#showLxTimer')) {
-  $('#showLxTimer').textContent = call.phase === 'go'
-   ? 'GO'
-   : !call.target
-    ? '—'
-    : call.remaining >= 60 ? showClock(call.remaining) : (Math.ceil(call.remaining * 10) / 10).toFixed(1) + 's';
- }
+ setText($('#showLxPhase'), phaseText);
+ setText($('#showLxTimer'), call.phase === 'go'
+  ? 'GO'
+  : !call.target
+   ? '—'
+   : call.remaining >= 60 ? showClock(call.remaining) : (Math.ceil(call.remaining * 10) / 10).toFixed(1) + 's');
  const tCue = call.target;
  if ($('#showLxColor')) {
   $('#showLxColor').style.background = !tCue ? 'transparent' : tCue.desk.action === 'blackout' ? '#141318' : tCue.desk.color;
   $('#showLxColor').classList.toggle('hidden', !tCue);
  }
- if ($('#showLxTitle')) {
-  $('#showLxTitle').textContent = tCue
-   ? (tCue.songIndex === idx ? tCue.cue.text : `${String(tCue.songIndex + 1).padStart(2, '0')} · ${tCue.songTitle} — ${tCue.cue.text}`)
-   : tr('本场暂无后续灯光提示');
- }
- if ($('#showLxAction')) {
-  $('#showLxAction').textContent = tCue
-   ? [lightingActionLabel(tCue.desk.action), tCue.desk.fadeMs && tCue.desk.action !== 'snap' ? (tCue.desk.fadeMs / 1000).toFixed(1) + 's' : ''].filter(Boolean).join(' ')
-   : '';
- }
- if ($('#showLxSpec')) {
-  $('#showLxSpec').textContent = tCue
-   ? `${tr('面光')} ${tCue.desk.foh}% · ${tr('染色')} ${tCue.desk.wash}%（${lightingZonesSummary(tCue.desk.zones)}）· ${tr('追光')} ${lightingTargetLabel(tCue.desk, s)}${tCue.desk.fader ? ' · ' + tr('推杆') + ' ' + tCue.desk.fader : ''}`
-   : tr('可在「控台」中编排各曲目灯光提示。');
- }
- if ($('#showLxLyric')) {
-  $('#showLxLyric').textContent = tCue?.lyric ? `♪ “${tCue.lyric.text}”` : (tCue?.desk.note || '');
- }
+ setText($('#showLxTitle'), tCue
+  ? (tCue.songIndex === idx ? tCue.cue.text : `${String(tCue.songIndex + 1).padStart(2, '0')} · ${tCue.songTitle} — ${tCue.cue.text}`)
+  : tr('本场暂无后续灯光提示'));
+ setText($('#showLxAction'), tCue
+  ? [lightingActionLabel(tCue.desk.action), tCue.desk.fadeMs && tCue.desk.action !== 'snap' ? (tCue.desk.fadeMs / 1000).toFixed(1) + 's' : ''].filter(Boolean).join(' ')
+  : '');
+ setText($('#showLxSpec'), tCue
+  ? `${tr('面光')} ${tCue.desk.foh}% · ${tr('染色')} ${tCue.desk.wash}%（${lightingZonesSummary(tCue.desk.zones)}）· ${tr('追光')} ${lightingTargetLabel(tCue.desk, s)}${tCue.desk.fader ? ' · ' + tr('推杆') + ' ' + tCue.desk.fader : ''}`
+  : tr('可在「控台」中编排各曲目灯光提示。'));
+ setText($('#showLxLyric'), tCue?.lyric ? `♪ “${tCue.lyric.text}”` : (tCue?.desk.note || ''));
  // Later cues list
  if ($('#showLaterLights')) {
   const startIdx = tCue ? sheet.cues.indexOf(tCue) + 1 : 0;
   const upcoming = tCue ? sheet.cues.slice(startIdx, startIdx + 3) : [];
-  $('#showLaterLights').innerHTML = upcoming.length
+  const nextLater = upcoming.length
    ? upcoming.map(c => `<div class="show-later-row"><i style="background:${c.desk.action === 'blackout' ? '#141318' : esc(c.desk.color)}"></i><span><b>${esc(c.cue.text)}</b><small>${c.songIndex === idx ? '' : String(c.songIndex + 1).padStart(2, '0') + ' · '}${fmt(c.at)}</small></span></div>`).join('')
    : `<small class="muted">${esc(tr('没有更多灯光预告'))}</small>`;
+  if (nextLater !== showLaterHTML) {
+   $('#showLaterLights').innerHTML = nextLater;
+   showLaterHTML = nextLater;
+  }
  }
 
  // Blocking step summary
@@ -396,20 +413,22 @@ function updateShowModeLive() {
  const curStepIdx = events.findLastIndex(e => e.start <= current + 1e-4);
  const curStep = curStepIdx >= 0 ? events[curStepIdx] : null;
  const nextStep = events[curStepIdx + 1] || null;
- if ($('#showStepIdx')) $('#showStepIdx').textContent = curStep ? `${curStepIdx + 1} / ${events.length}` : '';
- if ($('#showStepName')) $('#showStepName').textContent = curStep ? curStep.cue.title : tr('起始站位');
- if ($('#showStepNext')) {
-  $('#showStepNext').textContent = nextStep
-   ? ui`${Math.max(0, (nextStep.start - current) / Math.max(0.25, rate)).toFixed(1)} 秒后 · ${nextStep.cue.title}`
-   : events.length ? tr('本曲最后一步') : tr('本曲暂未编排走位');
- }
+ setText($('#showStepIdx'), curStep ? `${curStepIdx + 1} / ${events.length}` : '');
+ setText($('#showStepName'), curStep ? curStep.cue.title : tr('起始站位'));
+ setText($('#showStepNext'), nextStep
+  ? ui`${Math.max(0, (nextStep.start - current) / Math.max(0.25, rate)).toFixed(1)} 秒后 · ${nextStep.cue.title}`
+  : events.length ? tr('本曲最后一步') : tr('本曲暂未编排走位'));
 
  // Handheld props summary
  if ($('#showPropSummary')) {
   const handProps = (q.propIds || []).map(id => entity(id)).filter(p => p && C.propKind(p) === 'hand');
-  $('#showPropSummary').innerHTML = handProps.length
+  const nextProps = handProps.length
    ? handProps.map(p => `<div class="show-prop-row"><b>${esc(p.icon || '✦')} ${esc(p.name)}</b><span>${typeof propStatusSummary === 'function' ? propStatusSummary(q, p, current) : ''}</span></div>`).join('')
    : `<small class="muted">${esc(tr('本曲没有随身道具'))}</small>`;
+  if (nextProps !== showPropHTML) {
+   $('#showPropSummary').innerHTML = nextProps;
+   showPropHTML = nextProps;
+  }
  }
 
  renderShowStageSVG(s, q);
@@ -417,16 +436,19 @@ function updateShowModeLive() {
 
 async function jumpShowToSong(targetSongId, targetTime = 0, autoPlay = false) {
  if (!showModeOpen) return;
+ const gen = ++showPlayGen;
  showStartAt = targetTime;
  if (targetSongId !== songId) {
   await switchSong(targetSongId);
+  if (!showModeOpen || gen !== showPlayGen) return;
  }
  seek(targetTime);
  showRenderKey = '';
  renderShowMode();
  if (autoPlay) {
-  const useSilent = !song()?.audio && !(typeof StagebookMixer !== 'undefined' && StagebookMixer.isStemsActive());
-  await play(true, useSilent || (!audioPlayable() && !(typeof StagebookMixer !== 'undefined' && StagebookMixer.isStemsActive())));
+  const stemsReady = typeof StagebookMixer !== 'undefined' && StagebookMixer.isStemsActive();
+  const silent = !stemsReady && (!song()?.audio || !audioPlayable());
+  await play(true, silent);
  }
 }
 
@@ -441,12 +463,13 @@ async function advanceShowToNextSong() {
   updateShowModeLive();
   return false;
  }
+ const gen = ++showPlayGen;
  showAdvancing = true;
  try {
   const nextSong = s.songs[idx + 1];
   showStartAt = 0;
   await switchSong(nextSong.id);
-  if (!showModeOpen) return false;
+  if (!showModeOpen || gen !== showPlayGen) return false;
   seek(0);
   showRenderKey = '';
   renderShowMode();
@@ -455,7 +478,7 @@ async function advanceShowToNextSong() {
   await play(true, silent);
   return true;
  } finally {
-  showAdvancing = false;
+  if (gen === showPlayGen) showAdvancing = false;
  }
 }
 
@@ -469,7 +492,7 @@ function handleShowKey(event, typing, cmd) {
  }
  if (event.code === 'Space' && !typing && !event.target?.closest?.('button,select,input')) {
   event.preventDefault();
-  void showAction('show-play');
+  if (!event.repeat) void showAction('show-play');
   return true;
  }
  return false;
@@ -494,7 +517,7 @@ async function showAction(a) {
   return true;
  }
  if (a === 'show-play') {
-  if (playing) { pause(); updateShowModeLive(); return true; }
+  if (playing || playStarting || countdownTimer || showAdvancing) { pause(); updateShowModeLive(); return true; }
   showStartAt = current;
   const stemsReady = typeof StagebookMixer !== 'undefined' && StagebookMixer.isStemsActive();
   const silent = !stemsReady && (!song()?.audio || !audioPlayable());
@@ -509,6 +532,7 @@ async function showAction(a) {
   showStartAt = startAt;
   pause();
   seek(startAt);
+  blurActiveButton();
   const stemsReady = typeof StagebookMixer !== 'undefined' && StagebookMixer.isStemsActive();
   const silent = !stemsReady && (!song()?.audio || !audioPlayable());
   await play(true, silent);
@@ -518,10 +542,11 @@ async function showAction(a) {
  if (a === 'show-preroll') {
   if (showModeLocked) return true;
   const s = show(), q = song();
-  const lineup = buildShowLineup(s), sheet = buildShowCueSheet(s, lineup);
+  const { lineup, sheet } = getShowLineupAndSheet(s);
   const idx = Math.max(0, lineup.entries.findIndex(e => e.id === q.id));
   const call = computeShowLightCall(sheet, idx, current, false, rate, 0);
   if (!call.target) { toast(tr('本场还没有可预演的灯光提示。')); return true; }
+  blurActiveButton();
   const loc = locateShowTime(lineup, Math.max(0, call.target.showAt - 5));
   const targetSong = s.songs[loc.index];
   if (targetSong) await jumpShowToSong(targetSong.id, loc.time, true);

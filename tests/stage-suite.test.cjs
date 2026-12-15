@@ -234,19 +234,174 @@ const { createApp } = require('./app-harness.cjs');
  // Singing "My Lines Only" + Print Personal Script modal
  q().lyrics = [
   { id: 'l1', start: 0, end: 4, text: 'Actor A solo', speakerIds: ['a'] },
-  { id: 'l2', start: 4, end: 8, text: 'Actor B solo', speakerIds: ['b'] }
+  { id: 'l2', start: 4, end: 8, text: '[合唱] Ensemble line' }
  ];
  await h.api.action('mode-sing');
- h.api.setSingingRoles(['a']);
+ h.api.setSingingRoles(['a', 'tag:合唱']);
  h.api.renderAll();
  await h.api.action('sing-my-only');
  assert(h.$('#singingList').innerHTML.includes('Actor A solo'));
- assert(!h.$('#singingList').innerHTML.includes('Actor B solo'), 'My Lines Only hides other actors lines');
  await h.api.action('sing-print-script');
  assert(h.$('#dialog').open && h.$('#dialogBody').innerHTML.includes('personal-script-sheet'));
+ assert(h.$('#dialogBody').innerHTML.includes('合唱'), 'Personal script resolves tag: roles cleanly');
+ assert(!h.$('#dialogBody').innerHTML.includes('未知对象'), 'Personal script never prints unknown object for tag roles');
  run('closeModal()');
  await h.api.action('sing-my-only');
  await h.api.action('sing-exit');
+
+ // =========================================================================
+ // 7b. Regression Suite: Single-Click Pause Races, Dual-Origin PiP Sync, 2.5D Audience & Undo
+ // =========================================================================
+ // (1) Pause during pending audio load cancels play in ONE click (no double-click needed)
+ q().audio = { file: 'assets/pending.mp3', originalName: 'pending.mp3' };
+ run('audioState = "loading"; audioReady = new Promise(r => { globalThis._resolvePendingAudio = r; });');
+ const pendingPlay = h.api.action('play');
+ assert.equal(run('playStarting'), true, 'playStarting is active while waiting for audio');
+ assert.equal(h.$('#playButton').textContent, 'Ⅱ', 'Play button switches to pause icon immediately');
+ await h.api.action('play'); // single click to pause!
+ assert.equal(run('playStarting'), false);
+ assert.equal(run('playing'), false);
+ assert.equal(h.$('#playButton').textContent, '▶');
+ run('audioState = "none"; q = song(); q.audio = null; globalThis._resolvePendingAudio(false);');
+ await pendingPlay;
+ assert.equal(run('playing'), false, 'Stale audioReady resolution cannot resume after single-click pause');
+
+ // (2) Pause during StagebookMixer suspended AudioContext.resume() cancels cleanly in ONE click
+ run(`
+  (() => {
+   const fakeCtx = {
+    state: 'suspended',
+    currentTime: 0,
+    resume: () => new Promise(r => { globalThis._resolveCtxResume = () => { fakeCtx.state = 'running'; r(); }; }),
+    createGain: () => ({ gain: { value: 1, setTargetAtTime() {} }, connect(x) { return x; }, disconnect() {} }),
+    createWaveShaper: () => ({ curve: null, connect(x) { return x; } }),
+    createAnalyser: () => ({ fftSize: 1024, connect(x) { return x; }, getFloatTimeDomainData() {} }),
+    createBufferSource: () => ({ buffer: null, playbackRate: { value: 1 }, connect() {}, start() { globalThis._mixerStarted = (globalThis._mixerStarted || 0) + 1; }, stop() {}, disconnect() {} }),
+    decodeAudioData: async () => globalThis._fakeBuf,
+    destination: {}
+   };
+   globalThis.AudioContext = function() { return fakeCtx; };
+   globalThis._fakeBuf = { duration: 15, sampleRate: 44100, numberOfChannels: 1, length: 4410, getChannelData: () => new Float32Array(4410) };
+   globalThis._mixerStarted = 0;
+  })();
+ `);
+ {
+  const sObj = s(), qObj = q();
+  const assetKey = `shows/${sObj.id}/songs/${qObj.id}/assets/stem-race.mp3`;
+  qObj.stems = { lead: { file: 'assets/stem-race.mp3', originalName: 'race.mp3' } };
+  qObj.stemMix = C.defaultStemMix();
+  h.ctx._raceAssetKey = assetKey;
+  run('resources.set(globalThis._raceAssetKey, { size: 16, lastModified: 1, arrayBuffer: async () => new Uint8Array(16).buffer });');
+  await h.ctx.StagebookMixer.loadStemsForCurrentSong();
+  assert.equal(h.ctx.StagebookMixer.isStemsActive(), true, 'Stems loaded for ctx.resume race test');
+  const startPromise = h.ctx.StagebookMixer.startPlayback(0, 1);
+  h.ctx.StagebookMixer.stopPlayback(); // Pause before ctx.resume() resolves!
+  run('globalThis._resolveCtxResume && globalThis._resolveCtxResume()');
+  const started = await startPromise;
+  assert.equal(started, false, 'Cancelled startPlayback returns false after stale ctx.resume');
+  assert.equal(run('globalThis._mixerStarted'), 0, 'No AudioBufferSourceNode starts after single-click pause during ctx.resume');
+  delete qObj.stems;
+  delete qObj.stemMix;
+  run('resources.delete(globalThis._raceAssetKey);');
+  await h.ctx.StagebookMixer.loadStemsForCurrentSong();
+ }
+
+ // (3) Pause clears singleStepEnd leaked from human-preview
+ h.api.selectStep('c1');
+ await h.api.action('human-preview');
+ assert.equal(h.api.state().playing, true);
+ await h.api.action('play');
+ assert.equal(h.api.state().playing, false);
+ assert.equal(run('singleStepEnd'), null, 'Pausing clears singleStepEnd cleanly');
+
+ // (4) Reminder lighting bar does NOT thrash DOM innerHTML on unchanged 30Hz ticks
+ await h.api.action('mode-reminder');
+ const barNode = h.$('#reminderLightingBar');
+ let barWrites = 0;
+ const origHtml = barNode.innerHTML;
+ const desc = Object.getOwnPropertyDescriptor(h.Node.prototype, 'innerHTML');
+ Object.defineProperty(barNode, 'innerHTML', {
+  get() { return desc.get.call(this); },
+  set(v) { barWrites++; desc.set.call(this, v); }
+ });
+ run('updateReminder(); updateReminder(); updateReminder();');
+ assert.equal(barWrites, 0, 'Unchanged reminder lighting bar never rewrites innerHTML during 30Hz playback ticks');
+ delete barNode.innerHTML;
+ barNode.innerHTML = origHtml;
+ await h.api.action('reminder-exit');
+
+ // (5) Show Mode single-click pause cancels in-flight advanceShowToNextSong
+ await h.api.action('mode-show');
+ run('showAdvancing = true;');
+ await h.api.action('show-play');
+ assert.equal(run('showAdvancing'), false, 'Single click on show-play cancels pending song advance');
+ await h.api.action('show-exit');
+
+ // (6) lightingScenes deep-cloned for Undo isolation
+ run('mutate(() => { show().lightingScenes = [{ id: "C99", name: "Custom", action: "fade", fadeMs: 500, color: "#ff00aa", zones: ["FC"], foh: 50, wash: 50, spot: 0, spotTarget: "off", actorId: null, fader: "", note: "" }]; });');
+ run('mutate(() => { show().lightingScenes[0].name = "Mutated"; });');
+ h.api.undo();
+ assert.equal(s().lightingScenes[0].name, 'Custom', 'Undo restores lightingScenes cleanly without shared-reference corruption');
+ h.api.undo();
+
+ // (7) 2.5D non-south audience projection places audience downstage (+depth)
+ for (const dir of ['north', 'south', 'east', 'west']) {
+  s().stage.audience = dir;
+  const b = C.stageBounds(s().stage);
+  const audWorld = run(`stage25DAudiencePoint(show().stage, StageCore.stageBounds(show().stage))`);
+  const audProj = run(`project25D(${audWorld.x}, ${audWorld.y}, 0, show().stage, 1)`);
+  assert(audProj.depth > 0, `2.5D audience direction "${dir}" projects to downstage (+depth), got ${audProj.depth}`);
+ }
+ s().stage.audience = 'south';
+
+ // (8) Simultaneous Video PiP with Free Dual-Origin Alignment (Video Origin + Stagebook Origin)
+ q().rehearsalVideo = { name: 'rehearsal.mp4', file: 'assets/rehearsal.mp4', mimeType: 'video/mp4', width: 1280, height: 720, bytes: 1024, duration: 120 };
+ h.api.seek(5);
+ await h.api.action('pip-toggle');
+ assert.equal(run('refPipOpen'), true);
+ assert(h.$('#refVideoPip').innerHTML.includes('refPipVideoSlider'), 'PiP mounts Video Origin slider');
+ assert(h.$('#refVideoPip').innerHTML.includes('refPipStageSlider'), 'PiP mounts Stagebook Origin slider');
+
+ // Drag Video Origin slider to 48.5s while Stagebook stays at 5.0s -> offset = +43.5s (beyond old ±30s limit!)
+ const vSlider = h.$('#refPipVideoSlider');
+ const sSlider = h.$('#refPipStageSlider');
+ const pipPlayer = h.$('#refPipPlayer');
+ pipPlayer.duration = 120;
+ pipPlayer.currentTime = 5;
+ pipPlayer.paused = true;
+ pipPlayer.pause = () => { pipPlayer.paused = true; pipPlayer._pauses = (pipPlayer._pauses || 0) + 1; };
+ pipPlayer.play = async () => { pipPlayer.paused = false; };
+ vSlider.onpointerdown();
+ vSlider.value = '48.5';
+ vSlider.oninput();
+ vSlider.onpointerup();
+ assert.equal(h.api.state().current, 5, 'Dragging video origin does not move Stagebook clock');
+ assert.equal(run('getRefPipOffset()'), 43.5, 'Offset supports values well beyond ±30s');
+ assert.equal(pipPlayer.currentTime, 48.5);
+
+ // Now drag Stagebook Origin slider to 12.0s while Video stays locked on 48.5s -> offset = 36.5s!
+ sSlider.onpointerdown();
+ sSlider.value = '12';
+ sSlider.oninput();
+ sSlider.onpointerup();
+ assert.equal(h.api.state().current, 12, 'Dragging Stagebook origin moves Stagebook clock');
+ assert.equal(pipPlayer.currentTime, 48.5, 'Video stays locked on chosen frame while scrubbing Stagebook origin');
+ assert.equal(run('getRefPipOffset()'), 36.5, 'Offset recomputes as anchorVideoTime - stageTime');
+
+ // Negative offset (video starts 10s later than Stagebook) shows wait badge when current < 10s
+ run('setRefPipOffset(-10)');
+ h.api.seek(3);
+ run('syncRefPipVideo(true)');
+ assert.equal(pipPlayer.currentTime, 0, 'Video holds at 00:00 while waiting for negative offset start');
+ assert(!h.$('#refPipWaitBadge').classList.contains('hidden'), 'Wait badge shows countdown when video starts later');
+ // Unconditional pause even if paused flag transiently true
+ const priorPauses = pipPlayer._pauses || 0;
+ pipPlayer.paused = true;
+ h.api.seek(15);
+ run('syncRefPipVideo(true)');
+ assert(pipPlayer._pauses > priorPauses, 'syncRefPipVideo unconditionally calls pause() when Stagebook is paused');
+ await h.api.action('pip-close');
+ delete q().rehearsalVideo;
 
  // =========================================================================
  // 8. Zero Missing Translations Across All 4 Languages (en, zh-TW, es, ja)
@@ -254,6 +409,10 @@ const { createApp } = require('./app-harness.cjs');
  for (const lang of ['en', 'zh-TW', 'es', 'ja']) {
   h.api.setInterfaceLanguage(lang);
   h.api.select();
+  q().rehearsalVideo = { name: 'demo.mp4', file: 'assets/demo.mp4', mimeType: 'video/mp4', width: 1280, height: 720, bytes: 1024, duration: 90 };
+  run('refPipOpen = true; setRefPipOffset(12.5); setRefPipOffset(-8.5); setRefPipOffset(0);');
+  h.api.renderAll();
+  run('refPipOpen = false; delete song().rehearsalVideo;');
   h.api.renderAll();
   await h.api.action('mode-reminder');
   await h.api.action('reminder-exit');

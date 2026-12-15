@@ -28,13 +28,13 @@ function updateSongVideoLyrics(){
  const active=lyrics.find(l=>l.start<=t&&l.end>t);
  const upcoming=!active?lyrics.find(l=>l.start>t):null;
  if(active){
-  textEl.textContent='♪ '+active.text;
+  setText(textEl,'♪ '+active.text);
   textEl.classList.remove('idle');
  }else if(upcoming){
-  textEl.textContent=ui`下一句 · ${fmt(upcoming.start)} · ${upcoming.text}`;
+  setText(textEl,ui`下一句 · ${fmt(upcoming.start)} · ${upcoming.text}`);
   textEl.classList.add('idle');
  }else{
-  textEl.textContent=tr('间奏 · 选右侧歌词可跳段回看');
+  setText(textEl,tr('间奏 · 选右侧歌词可跳段回看'));
   textEl.classList.add('idle');
  }
 }
@@ -42,8 +42,8 @@ function updateSongVideoTransport(){
  const duration=songVideoDuration(),current=songVideoPlayer.currentTime||0;
  const seek=$('#songVideoSeek'),play=$('#songVideoPlay');
  seek.max=String(duration);seek.value=String(Math.min(current,duration));seek.setAttribute('aria-valuetext',fmt(current));
- $('#songVideoClock').textContent=fmt(current)+' / '+fmt(duration);
- play.textContent=songVideoPlayer.paused?'▶':'Ⅱ';
+ setText($('#songVideoClock'),fmt(current)+' / '+fmt(duration));
+ setText(play,songVideoPlayer.paused?'▶':'Ⅱ');
  play.setAttribute('aria-label',tr(songVideoPlayer.paused?'播放':'暂停'));
  updateSongVideoLyrics();
 }
@@ -184,7 +184,7 @@ function handleSongVideoKey(e,typing,cmd){
   else{leaveSongVideo();renderAll();$('#songVideoMode').focus();}
   e.preventDefault();
  }else if(e.code==='Space'&&!typing&&!e.target.closest?.('button,select,input')){
-  e.preventDefault();void toggleSongVideo();
+  e.preventDefault();if(!e.repeat)void toggleSongVideo();
  }
  return true;
 }
@@ -213,6 +213,10 @@ async function importSongVideo(file,target){
     height:result.height,duration:result.duration,bytes:result.blob.size};
    pendingAssets.set('shows/'+s.id+'/songs/'+q.id+'/'+path,result.blob);
   },false);
+  if(target.openPip&&q===song()&&typeof refPipOpen!=='undefined'){
+   if(typeof releaseRefPipUrl==='function')releaseRefPipUrl();
+   refPipOpen=true;
+  }
   toast(tr('排练视频已添加，保存演出包时会一起带走。'));
  }catch(error){if(error.name!=='AbortError')toast(error.message);}
  finally{job.dispose();closeModal();stepMediaBusy=false;renderAll();}

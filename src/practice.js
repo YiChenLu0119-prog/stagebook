@@ -72,7 +72,7 @@ function syncCastRoleToSinging(actorId){
  if(singing)renderSinging();
 }
 function saveSingingPrefs(){try{localStorage.setItem(singingPrefsKey(),JSON.stringify({roles:singingRoles,size:singingSize,lead:singingLead}));}catch{}}
-function singingSongWillChange(){vocalStop(true);loop=null;singingRange=null;singingAnchor=null;}
+function singingSongWillChange(){if(typeof stopSingRecordingIfActive==='function')stopSingRecordingIfActive();vocalStop(true);loop=null;singingRange=null;singingAnchor=null;}
 function enterSinging(){
  if(singing)return;
  singingContext={identity:showId+'/'+songId,rehearsal,tool,stagePhase,selected:[...selected],selectedCue,inspect:{...inspect},bottomTab,lyricDockVisible,loop:loop&&{...loop},lead:$('#leadIn').value};
@@ -80,7 +80,7 @@ function enterSinging(){
 }
 function exitSinging(mode=null){
  if(!singing)return;
- if(singingPresentation.active())void singingPresentation.exit();vocalStop(true);singingVocal=false;document.body.classList.remove('vocal-mode');const context=singingContext;singing=false;singingRange=null;singingAnchor=null;loop=null;
+ if(singingPresentation.active())void singingPresentation.exit();if(typeof stopSingRecordingIfActive==='function')stopSingRecordingIfActive();vocalStop(true);singingVocal=false;document.body.classList.remove('vocal-mode');const context=singingContext;singing=false;singingRange=null;singingAnchor=null;loop=null;
  if(context&&context.identity===showId+'/'+songId){rehearsal=context.rehearsal;tool=context.tool;stagePhase=context.stagePhase;selected=context.selected;selectedCue=context.selectedCue;inspect=context.inspect;bottomTab=context.bottomTab;lyricDockVisible=context.lyricDockVisible;loop=context.loop;$('#leadIn').value=context.lead;}
  else{const at=current;rehearsal=false;prepareHumanScene();positionMusicCursor(at);if(context)$('#leadIn').value=context.lead;}
  if(mode!==null){rehearsal=mode==='mode-rehearse';tool='select';stagePhase=rehearsal?'live':'end';}
@@ -255,7 +255,7 @@ async function singingAction(a){
  if(a==='sing-stop-loop'){loop=null;singingRange=null;updateSingingFocus();return true;}
  if(a.startsWith('sing-jump:')){seekSingingLine(a.slice(10));return true;}
  if(a.startsWith('sing-line-menu:')){singingLineMenu(a.slice('sing-line-menu:'.length));return true;}
- if(a.startsWith('sing-loop:')){const id=a.slice(10);if(startSingingLoop(id,id)&&$('#dialog').open)closeModal();return true;}
+ if(a.startsWith('sing-loop:')){const id=a.slice(10);blurActiveButton();if(startSingingLoop(id,id)&&$('#dialog').open)closeModal();return true;}
  if(a.startsWith('sing-note:')){singingNoteDialog(a.slice(10));return true;}
  if(a.startsWith('sing-assign:')){assignSingingLine(a.slice(12));return true;}
  return false;
@@ -269,7 +269,7 @@ function handleSingingKey(e,typing,cmd){
   return true;
  }
  if(e.code==='Space'&&e.target?.tagName==='BUTTON')return true;
- if(e.code==='Space'){e.preventDefault();play();return true;}
+ if(e.code==='Space'){e.preventDefault();if(!e.repeat)play();return true;}
  if(['ArrowLeft','ArrowRight','[',']'].includes(e.key)){e.preventDefault();navigateSinging(e.key==='ArrowLeft'||e.key==='['?-1:1);return true;}
  if(e.key==='Escape'){e.preventDefault();exitSinging();return true;}
  if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(e.key)){suspendSingingFollow();return true;}
@@ -280,7 +280,7 @@ document.addEventListener('change',async e=>{
  if(!singing)return;const input=e.target;
  if(input.id==='singingSong')await switchSong(input.value);
  if(input.id==='singingSize'){singingSize=+input.value;saveSingingPrefs();$('#singingList').style.setProperty('--sing-font',singingSize+'px');updateSingingFocus(true);}
- if(input.id==='singingSpeed'){rate=+input.value;audio.playbackRate=rate;audio.preservesPitch=true;$('#speed').value=String(rate);}
+ if(input.id==='singingSpeed'){rate=+input.value;audio.playbackRate=rate;audio.preservesPitch=true;$('#speed').value=String(rate);if(typeof StagebookMixer!=='undefined')StagebookMixer.updateRate(rate);if(typeof syncRefPipVideo==='function')syncRefPipVideo();}
 });
 for(const type of ['wheel','touchmove'])$('#singingList').addEventListener(type,suspendSingingFollow,{passive:true});
 $('#singingList').addEventListener('pointerdown',e=>{if(e.clientX>=$('#singingList').getBoundingClientRect().right-18)suspendSingingFollow();});

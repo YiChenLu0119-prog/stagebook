@@ -2293,5 +2293,21 @@
   "未能打开麦克风权限，请检查系统设置。": "No se pudo acceder al micrófono; revisa los permisos.",
   "本曲还没有歌词可打印。": "Aún no hay letra para imprimir.",
   "全部角色": "Todos los roles",
-  "还没有标出你的唱段。": "Aún no hay líneas marcadas para tu rol."
+  "还没有标出你的唱段。": "Aún no hay líneas marcadas para tu rol.",
+  "同步视频": "Video sinc.",
+  "导入同步视频": "Importar video",
+  "同时播放排练视频与走台，可自由拉视频和走台本原点": "Reproduce el video junto al escenario y ajusta ambos orígenes libremente",
+  "导入排练视频并与走台画面同步播放": "Importa un video de ensayo para reproducirlo sincronizado con el escenario",
+  "视频原点": "Origen video",
+  "走台原点": "Origen plano",
+  "归零": "Cero",
+  "原点已对齐（0.0s）· 拖动下方双滑块可自由对准": "Orígenes alineados (0.0s) · Arrastra ambos deslizadores para ajustar",
+  "视频早 {0}s · 走台 00:00 = 视频 {1}": "Video +{0}s · Escenario 00:00 = Video {1}",
+  "视频晚 {0}s · 走台 {1} = 视频 00:00": "Video -{0}s · Escenario {1} = Video 00:00",
+  "视频将在 {0}s 后同步开始": "El video empezará en {0}s",
+  "视频已播完": "Video finalizado",
+  "自由拖动视频时间，走台本画面保持不动": "Ajusta libremente el origen del video sin mover el escenario",
+  "自由拖动走台本时间，视频画面保持不动": "Ajusta libremente el origen del escenario manteniendo fijo el video",
+  "同步视频 / 原点对齐": "Video sincronizado / Alinear orígenes",
+  "同步 视频 浮窗 画中画 原点 对齐 偏移 同时播放": "sincronizar video flotante pip origen alinear desfase reproduccion simultanea"
 }

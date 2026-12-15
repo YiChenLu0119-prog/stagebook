@@ -232,12 +232,12 @@ function toggleStageFocus(){
 let stageFullscreenMode='',stageFullscreenGeneration=0,stageFullscreenFocus=null,stageFullscreenInert=[];
 function stageFullscreenElement(){return document.fullscreenElement||document.webkitFullscreenElement;}
 function updateStageFullscreenControls(){
- const active=!!stageFullscreenMode;
+ const active=!!stageFullscreenMode,activePlay=playing||playStarting||!!countdownTimer;
  $('#stageFullscreenButton').setAttribute('aria-pressed',String(active));
- $('#stageFullscreenButton').textContent=tr(active?'退出全屏（Esc）':'全屏舞台');
- $('#stageFullscreenExit').textContent=tr('退出全屏（Esc）');
- $('#stageFullscreenPlay').textContent=playing?'Ⅱ':'▶';
- $('#stageFullscreenClock').textContent=fmt(current)+' / '+fmt(time());
+ setText($('#stageFullscreenButton'),tr(active?'退出全屏（Esc）':'全屏舞台'));
+ setText($('#stageFullscreenExit'),tr('退出全屏（Esc）'));
+ setText($('#stageFullscreenPlay'),activePlay?'Ⅱ':'▶');
+ setText($('#stageFullscreenClock'),fmt(current)+' / '+fmt(time()));
 }
 function setStageFullscreenMode(mode){
  const wasActive=!!stageFullscreenMode,active=!!mode;stageFullscreenMode=mode;
@@ -300,7 +300,7 @@ async function humanAction(a){
  case 'human-prev':{const list=C.events(song()),i=list.findIndex(x=>x.cue.id===selectedCue);if(i>0)chooseStep(list[i-1].cue.id);else{pause();tool='initial';current=0;selected=[];inspect={type:'song',id:songId};renderAll();}break;}
  case 'human-next':{const list=C.events(song()),i=tool==='initial'?-1:list.findIndex(x=>x.cue.id===selectedCue);if(list[i+1])chooseStep(list[i+1].cue.id);break;}
  case 'human-start':case 'human-end':if(e){pause();stagePhase=a==='human-start'?'start':'end';renderAll();}break;
- case 'human-preview':if(e){pause();stagePhase='live';singleStepEnd=C.cuePlaybackEnd(e);seek(e.start);renderEditorBar();await play(true);}break;
+ case 'human-preview':if(e){pause();stagePhase='live';singleStepEnd=C.cuePlaybackEnd(e);seek(e.start);renderEditorBar();blurActiveButton();await play(true);}break;
  case 'human-next-step':createNextStep();break;
  case 'human-copy':{const ids=selected.length?selected:activeEntities().map(en=>en.id);formationClipboard={};for(const id of ids){const p=viewPosition(id);if(p)formationClipboard[id]={x:p.x,y:p.y};}renderEditorBar();toast(tr('已复制 ')+Object.keys(formationClipboard).length+tr(' 个对象的站位，可切换步骤后粘贴。'));break;}
  case 'human-paste':{if(!canEdit()||!formationClipboard)break;const ids=new Set(activeEntities().map(en=>en.id)),positions=Object.fromEntries(Object.entries(formationClipboard).filter(([id])=>ids.has(id)));if(!Object.keys(positions).length){toast(tr('本曲目没有相同的角色／道具。'));break;}if(tool!=='initial'&&!e){toast(tr('先选择一个走台步骤。'));break;}snapshot();applyPositions(positions);selected=Object.keys(positions);inspect={type:selected.length>1?'group':'entity',id:selected[0]};renderAll();toast(tr('已粘贴站位，角色备注保持原样。'));break;}

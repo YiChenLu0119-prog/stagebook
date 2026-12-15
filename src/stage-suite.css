@@ -61,22 +61,46 @@
 }
 
 .ref-video-pip{
- position:absolute;right:14px;bottom:14px;z-index:26;width:300px;max-width:calc(100% - 24px);
- display:grid;border-radius:10px;overflow:hidden;
- background:var(--surface);border:1px solid var(--accent-border);box-shadow:0 14px 36px #000b;
+ position:absolute;right:14px;bottom:14px;z-index:26;width:320px;max-width:calc(100% - 24px);
+ display:grid;border-radius:11px;overflow:hidden;
+ background:var(--surface);border:1px solid var(--accent-border);box-shadow:0 16px 40px #000b;
 }
-.ref-video-pip[data-size="sm"]{width:220px}
-.ref-video-pip[data-size="md"]{width:310px}
-.ref-video-pip[data-size="lg"]{width:440px}
+.ref-video-pip[data-size="sm"]{width:250px}
+.ref-video-pip[data-size="md"]{width:332px}
+.ref-video-pip[data-size="lg"]{width:456px}
 .ref-pip-head{
  display:flex;align-items:center;justify-content:space-between;gap:6px;
  padding:5px 8px;background:var(--desk);border-bottom:1px solid var(--hairline);cursor:grab;user-select:none;
 }
 .ref-pip-title{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ref-pip-btns{display:flex;align-items:center;gap:3px;flex:none}
-.ref-video-pip video{width:100%;aspect-ratio:16/9;background:#000;display:block;object-fit:contain}
+.ref-pip-stage-box{position:relative;background:#000}
+.ref-video-pip video{width:100%;aspect-ratio:16/9;background:#000;display:block;object-fit:contain;cursor:pointer}
+.ref-pip-wait{
+ position:absolute;left:50%;bottom:8px;transform:translateX(-50%);max-width:calc(100% - 16px);
+ padding:3px 10px;border-radius:999px;background:#12100ee6;border:1px solid var(--accent-border);
+ color:var(--gold);font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;
+}
+.ref-pip-origins{
+ display:grid;gap:4px;padding:6px 8px;background:color-mix(in srgb,var(--surface) 92%,var(--desk));
+ border-top:1px solid var(--hairline);
+}
+.ref-pip-origin-hint{
+ font-size:10.5px;color:var(--gold);font-weight:600;line-height:1.35;
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;
+}
+.ref-pip-origin-row{
+ display:grid;grid-template-columns:54px minmax(0,1fr) 44px;align-items:center;gap:6px;
+ font-size:11px;color:var(--muted);margin:0;
+}
+.ref-pip-origin-lbl{font-weight:600;color:var(--text);white-space:nowrap}
+.ref-pip-origin-row input[type="range"]{width:100%;margin:0;accent-color:var(--gold);cursor:ew-resize}
+.ref-pip-origin-row output{
+ text-align:right;font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+ color:var(--text);font-variant-numeric:tabular-nums;
+}
 .ref-pip-sync{
- display:flex;align-items:center;gap:3px;flex-wrap:wrap;padding:5px 7px;
+ display:flex;align-items:center;gap:3px;flex-wrap:wrap;padding:5px 8px;
  background:var(--desk);border-top:1px solid var(--hairline);font-size:11px;color:var(--muted);
 }
 .ref-pip-sync strong{color:var(--gold);font-variant-numeric:tabular-nums;margin-right:auto}
@@ -195,6 +219,7 @@
 .show-now-title{display:flex;align-items:center;gap:8px;min-width:0}
 .show-now-title h2{margin:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .show-status-pill{
+ min-width:58px;text-align:center;
  padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;
  background:var(--surface);border:1px solid var(--hairline);color:var(--muted);
 }
@@ -315,4 +340,54 @@
  .show-grid{grid-template-columns:1fr;overflow:auto}
  .show-stage-box{min-height:240px}
  .show-panel{overflow:auto}
+}
+
+/* === 7. View-Switching Animations (Sliding Tab Pill + Directional Entrance) === */
+.workspacebar .mode-tabs,.cast-subtabs{position:relative}
+.workspacebar .mode-tabs::before,.cast-subtabs::before{
+ content:"";position:absolute;top:3px;bottom:3px;left:0;border-radius:6px;pointer-events:none;z-index:0;
+ width:var(--pill-w,0px);transform:translateX(var(--pill-x,0px));opacity:0;
+ background:var(--raised);border:1px solid var(--accent-border);box-shadow:0 1px 6px #0004;
+}
+.cast-subtabs::before{
+ top:0;bottom:0;border-radius:7px;background:var(--accent-soft);box-shadow:none;
+}
+.workspacebar .mode-tabs.has-pill::before,.cast-subtabs.has-pill::before{opacity:1}
+.workspacebar .mode-tabs.pill-animated::before,.cast-subtabs.pill-animated::before{
+ transition:transform .28s cubic-bezier(.22,1,.36,1),width .28s cubic-bezier(.22,1,.36,1),opacity .18s ease;
+}
+.workspacebar .mode-tabs>button,.cast-subtabs>button{
+ position:relative;z-index:1;transition:color .2s ease,background-color .18s ease;
+}
+.workspacebar .mode-tabs.has-pill>button.selected,
+.workspacebar .mode-tabs.has-pill>button[aria-pressed="true"],
+.cast-subtabs.has-pill>button.selected,
+.cast-subtabs.has-pill>button[aria-pressed="true"]{
+ background:transparent;border-color:transparent;box-shadow:none;
+}
+
+@keyframes sbViewEnterNext{
+ from{opacity:0;transform:translateX(14px)}
+ to{opacity:1;transform:translateX(0)}
+}
+@keyframes sbViewEnterPrev{
+ from{opacity:0;transform:translateX(-14px)}
+ to{opacity:1;transform:translateX(0)}
+}
+@keyframes sbSubbarEnter{
+ from{opacity:0;transform:translateY(-8px)}
+ to{opacity:1;transform:translateY(0)}
+}
+@keyframes sbPipEnter{
+ from{opacity:0;transform:translateY(10px) scale(.94)}
+ to{opacity:1;transform:translateY(0) scale(1)}
+}
+.sb-view-enter-next{animation:sbViewEnterNext .26s cubic-bezier(.22,1,.36,1) both}
+.sb-view-enter-prev{animation:sbViewEnterPrev .26s cubic-bezier(.22,1,.36,1) both}
+.sb-subbar-enter{animation:sbSubbarEnter .22s cubic-bezier(.22,1,.36,1) both}
+.sb-pip-enter{animation:sbPipEnter .24s cubic-bezier(.22,1,.36,1) both}
+
+@media (prefers-reduced-motion: reduce){
+ .workspacebar .mode-tabs.pill-animated::before,.cast-subtabs.pill-animated::before{transition:none}
+ .sb-view-enter-next,.sb-view-enter-prev,.sb-subbar-enter,.sb-pip-enter{animation:none}
 }

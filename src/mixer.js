@@ -18,7 +18,9 @@ const StagebookMixer = (() => {
  let scanResults = new Map(); // songKey -> { rms, peak, gain }
  let pendingStemKind = null;
  let stemLoadGeneration = 0;
+ let playGen = 0;
  let stemLoading = false;
+ const liveMixerSliders = new WeakSet();
 
  function ensureContext() {
   if (audioCtx) return audioCtx;
@@ -143,6 +145,7 @@ const StagebookMixer = (() => {
  }
 
  function stopPlayback() {
+  playGen++;
   if (!activeRun) return;
   const run = activeRun;
   activeRun = null;
@@ -228,12 +231,14 @@ const StagebookMixer = (() => {
 
  async function startPlayback(offsetSec, playbackRate = 1) {
   stopPlayback();
+  const gen = ++playGen;
   if (!isStemsActive()) return false;
   const ctx = ensureContext();
   if (!ctx) return false;
   if (ctx.state === 'suspended') {
    try { await ctx.resume(); } catch {}
   }
+  if (gen !== playGen || !isStemsActive()) return false;
   const mix = songMix();
   const avail = decodedStemKinds();
   const gains = C.effectiveStemGains(mix, avail);
@@ -377,6 +382,7 @@ const StagebookMixer = (() => {
    q.stemMix.source = 'stems';
    if (q.mode === 'steps' && !q.cues.length) q.mode = 'timed';
   }, false);
+  scanResults.delete(currentSongKey(s, q));
   await loadStemsForCurrentSong();
   renderAll();
   saveDraft();
@@ -392,6 +398,7 @@ const StagebookMixer = (() => {
    delete q.stems[kind];
    if (!Object.keys(q.stems).length) delete q.stems;
   }, false);
+  scanResults.delete(currentSongKey());
   void loadStemsForCurrentSong().then(() => { renderAll(); refreshMixerDialogUI(); });
  }
 
@@ -402,7 +409,7 @@ const StagebookMixer = (() => {
   const count = attachedStemKinds(q).length;
   const active = isStemsActive(q);
   btn.classList.toggle('selected', active);
-  btn.textContent = count ? ui`🎛 混音 (${count})` : tr('🎛 混音台');
+  setText(btn, count ? ui`🎛 混音 (${count})` : tr('🎛 混音台'));
   btn.title = active
    ? tr('多轨混音已启用，点击打开混音台')
    : tr('导入主唱 / 和声 / 伴奏本地分轨，支持静音、独奏与防爆音均衡');
@@ -536,28 +543,33 @@ const StagebookMixer = (() => {
     const k = input.dataset.mxLevel, val = Math.max(0, Math.min(1, Number(input.value) / 100));
     const q = song();
     if (!q) return;
+    if (!liveMixerSliders.has(input)) { snapshot(); liveMixerSliders.add(input); }
     q.stemMix = songMix(q);
     q.stemMix.tracks[k].level = val;
     const pct = root.querySelector(`[data-mx-pct="${k}"]`);
-    if (pct) pct.textContent = Math.round(val * 100) + '%';
+    if (pct) setText(pct, Math.round(val * 100) + '%');
     applyLiveMix();
     changed();
    } else if (input?.id === 'mxMasterVol') {
     const val = Math.max(0, Math.min(1, Number(input.value) / 100));
     const q = song();
     if (!q) return;
+    if (!liveMixerSliders.has(input)) { snapshot(); liveMixerSliders.add(input); }
     q.stemMix = songMix(q);
     q.stemMix.volume = val;
-    if ($('#mxMasterPct')) $('#mxMasterPct').textContent = Math.round(val * 100) + '%';
+    if ($('#mxMasterPct')) setText($('#mxMasterPct'), Math.round(val * 100) + '%');
     applyLiveMix();
     changed();
    }
   };
   root.onchange = e => {
+   if (e.target) liveMixerSliders.delete(e.target);
    if (e.target?.id === 'mxMasterToggle') {
     mutateMix(m => { m.master = e.target.checked; });
    }
   };
+  root.onpointerup = e => { if (e.target) liveMixerSliders.delete(e.target); };
+  root.onfocusout = e => { if (e.target) liveMixerSliders.delete(e.target); };
  }
 
  function refreshMixerDialogUI() {

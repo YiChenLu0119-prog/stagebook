@@ -105,7 +105,7 @@ function updateReminder(immediate=false){
   renderReminderSketches(previous,upcoming);
  }
  const remaining=next?next.at-current:0;
- $('#reminderCountdown').textContent=next?(Math.ceil(remaining*10)/10).toFixed(1):'—';
+ setText($('#reminderCountdown'),next?(Math.ceil(remaining*10)/10).toFixed(1):'—');
  $('#reminderSeconds').classList.toggle('hidden',!next);
  reminderPanel.classList.toggle('cue-near',!!next&&remaining<=3);
  reminderPanel.classList.toggle('cue-now',!!previous.length&&current-previous[0].at<1.2);
@@ -131,9 +131,11 @@ function updateReminder(immediate=false){
  const navigation=reminderCueNeighbors();
  $('#reminderPrevious').disabled=!navigation.previous;
  $('#reminderFollowing').disabled=!navigation.next;
- $('#reminderClock').textContent=fmt(current)+' / '+fmt(duration);
- playButton.textContent=playing?'Ⅱ':'▶';playButton.setAttribute('aria-label',tr(playing?'暂停':'播放'));
- const disconnected=!audioPlayable()&&audioState!=='loading';
+ const activePlay=playing||playStarting||!!countdownTimer;
+ setText($('#reminderClock'),fmt(current)+' / '+fmt(duration));
+ setText(playButton,activePlay?'Ⅱ':'▶');playButton.setAttribute('aria-label',tr(activePlay?'暂停':'播放'));
+ const stemsReady=typeof StagebookMixer!=='undefined'&&StagebookMixer.isStemsActive();
+ const disconnected=!stemsReady&&!audioPlayable()&&audioState!=='loading';
  $('#reminderAudio').classList.toggle('hidden',!disconnected);
  $('#reminderSilent').classList.toggle('hidden',!disconnected&&!(playing&&audioSilentMode));
  updateReminderLyrics(immediate);
@@ -387,9 +389,10 @@ function updateReminderFullscreen(){
 function exitReminderFullscreen(){return reminderPresentation.exit();}
 function toggleReminderFullscreen(){return reminderPresentation.toggle();}
 function toggleReminderPlayback(){
- if(playing){pause();return;}
+ if(playing||playStarting||countdownTimer){pause();return;}
  clearReminderSelection();
- return play(true,!song().audio||!audioPlayable()&&audioState!=='loading');
+ const stemsReady=typeof StagebookMixer!=='undefined'&&StagebookMixer.isStemsActive();
+ return play(true,!stemsReady&&(!song().audio||!audioPlayable()&&audioState!=='loading'));
 }
 function handleReminderKey(event,typing,cmd){
  if(reminderLocked&&cmd&&['z','y'].includes(event.key.toLowerCase())){event.preventDefault();return true;}
@@ -405,7 +408,7 @@ function handleReminderKey(event,typing,cmd){
  }else if(!typing&&!cmd&&!event.altKey&&(event.key==='['||event.key===']')){
   event.preventDefault();if(!event.repeat)jumpReminder(event.key==='['?'previous':'next');
  }else if(event.code==='Space'&&!typing&&!event.target.closest?.('button,select,input')){
-  event.preventDefault();void toggleReminderPlayback();
+  event.preventDefault();if(!event.repeat)void toggleReminderPlayback();
  }
  return true;
 }

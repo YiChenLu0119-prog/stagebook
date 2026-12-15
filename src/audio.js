@@ -114,8 +114,9 @@ async function loadAudio(){
  const generation=++audioLoadGeneration,identity=song();audioPlayGeneration++;audioSilentMode=false;
  if(audioImportCancel){audioImportGeneration++;audioImportCancel();audioImportCancel=null;audioImportBusy=false;}
  releaseAudio();audio=new Audio();audioError='';audioState=identity?.audio?'loading':'none';updateTransport();
- if(typeof StagebookMixer!=='undefined'&&identity?.stems)void StagebookMixer.loadStemsForCurrentSong();
- if(!identity?.audio){audioReady=Promise.resolve(false);return false;}
+ const hasStems=typeof StagebookMixer!=='undefined'&&StagebookMixer.attachedStemKinds(identity).length>0;
+ const stemsTask=typeof StagebookMixer!=='undefined'?StagebookMixer.loadStemsForCurrentSong():null;
+ if(!identity?.audio){audioReady=Promise.resolve(false);if(hasStems&&stemsTask)await stemsTask;return false;}
  const operation=(async()=>{
   try{const key=keyPath()+identity.audio.file,remoteUrl=typeof StagebookTeam!=='undefined'?StagebookTeam.remoteAssetURL?.(key):null,directDesktopUrl=!remoteUrl&&typeof StagebookDesktopBridge!=='undefined'?StagebookDesktopBridge.directAssetURL?.(key):null,file=(remoteUrl||directDesktopUrl)?null:await resourceFile(key);if(generation!==audioLoadGeneration||identity!==song())return false;
    const url=remoteUrl||directDesktopUrl||(file?URL.createObjectURL(mp3PlaybackFile(file)):embeddedAudioSource(key));if(!url){audioState='missing';audioError=tr('这首曲目的音乐尚未连接，请选择原 MP3 或导入完整演出包。');updateTransport();return false;}
@@ -129,7 +130,7 @@ async function loadAudio(){
    }
    if(generation!==audioLoadGeneration||identity!==song()||result.cancelled)return false;audioPendingLoad=null;
    if(!result.ok){audioState='error';audioError=result.error;player.removeAttribute('src');player.load();updateTransport();return false;}
-   audioDuration=result.duration;audioState='ready';bindActiveAudio(player,generation);try{player.currentTime=Math.min(current,audioDuration);}catch{}updateTransport();renderBottom();return true;
+   audioDuration=result.duration;audioState='ready';bindActiveAudio(player,generation);try{player.currentTime=Math.min(current,audioDuration);}catch{}if(hasStems&&stemsTask)await stemsTask;updateTransport();renderBottom();return true;
   }catch(error){if(generation!==audioLoadGeneration||identity!==song())return false;audioState='error';audioError=tr('无法读取音乐文件，请重新连接。');updateTransport();return false;}
  })();audioReady=operation;return operation;
 }
@@ -148,15 +149,15 @@ async function importAudio(file){
 }
 function renderAudioStatus(){
  const ready=audioPlayable(),failed=['missing','error'].includes(audioState),loading=audioState==='loading',name=song()?.audio?.originalName||tr('音乐');
- $('#audioButton').textContent=audioImportBusy?tr('检查音乐中…'):loading?tr('音乐读取中…'):ready?tr('更换音乐'):song()?.audio?tr('连接音乐'):tr('导入音乐');$('#audioButton').disabled=audioImportBusy;$('#audioButton').title=name;
- $('#audioButton').classList.toggle('warning',failed);$('#audioStatus').classList.toggle('warning',failed);$('#audioStatus').textContent=audioImportBusy?tr('正在检查新音乐'):loading?tr('音乐读取中'):ready?(audioSilentMode&&playing?tr('静音走台'):tr('♫ 音乐已就绪')):song()?.audio?tr('音乐未连接'):tr('无音乐');
+ setText($('#audioButton'),audioImportBusy?tr('检查音乐中…'):loading?tr('音乐读取中…'):ready?tr('更换音乐'):song()?.audio?tr('连接音乐'):tr('导入音乐'));$('#audioButton').disabled=audioImportBusy;$('#audioButton').title=name;
+ $('#audioButton').classList.toggle('warning',failed);$('#audioStatus').classList.toggle('warning',failed);setText($('#audioStatus'),audioImportBusy?tr('正在检查新音乐'):loading?tr('音乐读取中'):ready?(audioSilentMode&&playing?tr('静音走台'):tr('♫ 音乐已就绪')):song()?.audio?tr('音乐未连接'):tr('无音乐'));
  $('.transport')?.classList.toggle('audio-ready',ready);
- $('#audioFeedback').classList.toggle('hidden',!failed&&!loading);$('#audioFeedbackText').textContent=loading?tr('正在读取音乐，完成后即可播放。'):audioError;
+ $('#audioFeedback').classList.toggle('hidden',!failed&&!loading);setText($('#audioFeedbackText'),loading?tr('正在读取音乐，完成后即可播放。'):audioError);
  $('#audioRetry').classList.toggle('hidden',!failed);$('#audioConnect').classList.toggle('hidden',!failed);$('#audioSilent').classList.toggle('hidden',!failed);
 }
 async function audioAction(a){
  if(a==='audio-retry'){pause();await loadAudio();return true;}
- if(a==='audio-silent'){pause();singleStepEnd=null;await play(true,true);return true;}
+ if(a==='audio-silent'){pause();singleStepEnd=null;blurActiveButton();await play(true,true);return true;}
  return false;
 }
 $('#audioInput').onchange=async e=>{try{await importAudio(e.target.files?.[0]);}catch(error){toast(tr('音乐接入未完成，请重新选择。'));}finally{e.target.value='';}};

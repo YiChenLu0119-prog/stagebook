@@ -2293,5 +2293,21 @@
   "未能打开麦克风权限，请检查系统设置。": "Could not access microphone; please check system permissions.",
   "本曲还没有歌词可打印。": "No lyrics to print in this song yet.",
   "全部角色": "All roles",
-  "还没有标出你的唱段。": "No lines marked for your role yet."
+  "还没有标出你的唱段。": "No lines marked for your role yet.",
+  "同步视频": "Sync video",
+  "导入同步视频": "Import sync video",
+  "同时播放排练视频与走台，可自由拉视频和走台本原点": "Play rehearsal video alongside blocking and freely align both origins",
+  "导入排练视频并与走台画面同步播放": "Import a rehearsal video to play in sync with the stage blocking",
+  "视频原点": "Video origin",
+  "走台原点": "Stage origin",
+  "归零": "Reset",
+  "原点已对齐（0.0s）· 拖动下方双滑块可自由对准": "Origins aligned (0.0s) · Drag sliders below to match any frame",
+  "视频早 {0}s · 走台 00:00 = 视频 {1}": "Video leads {0}s · Stage 00:00 = Video {1}",
+  "视频晚 {0}s · 走台 {1} = 视频 00:00": "Video lags {0}s · Stage {1} = Video 00:00",
+  "视频将在 {0}s 后同步开始": "Video starts in sync in {0}s",
+  "视频已播完": "Video ended",
+  "自由拖动视频时间，走台本画面保持不动": "Scrub video origin freely while the stage blocking stays still",
+  "自由拖动走台本时间，视频画面保持不动": "Scrub Stagebook origin freely while the video frame stays still",
+  "同步视频 / 原点对齐": "Sync video / Origin alignment",
+  "同步 视频 浮窗 画中画 原点 对齐 偏移 同时播放": "sync video pip picture in picture origin align offset simultaneous playback"
 }

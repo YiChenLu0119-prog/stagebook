@@ -274,7 +274,7 @@ function handleEditingKey(e){
  if(e.key==='Escape'){
   e.preventDefault();if(routeNode()){selectedRouteNode=null;renderAll();}else if(inspect.type==='move')finishPathEditing();else{selected=[];inspect={type:selectedCue?'cue':'song',id:selectedCue||songId};renderAll();}return;
  }
- if(e.code==='Space'){run(e.shiftKey?'human-preview':'play');return;}
+ if(e.code==='Space'){if(e.repeat){e.preventDefault();return;}run(e.shiftKey?'human-preview':'play');return;}
  if(e.key==='?'&&!e.altKey){run('edit-shortcuts');return;}
  if(e.key==='PageUp'||e.key==='['){run('human-prev');return;}if(e.key==='PageDown'||e.key===']'){run('human-next');return;}
  if(e.key==='Home'||e.key==='End'){const list=C.events(song()),event=e.key==='Home'?list[0]:list.at(-1);if(event){e.preventDefault();chooseStep(event.cue.id);}return;}

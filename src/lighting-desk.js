@@ -118,11 +118,16 @@ function stageLightingSVG(s, q, timeSec, previewScene = null, clipId = 'stageLig
  return `<defs>${defs}</defs><g class="stage-lighting-layer" clip-path="url(#${clipId})" pointer-events="none">${layers}</g>`;
 }
 
+let reminderLightingBarHTML = '';
+
 function renderReminderLightingControls() {
  const bar = $('#reminderLightingBar');
  if (!bar) return;
  const s = show(), q = song();
- if (!s || !q || !reminderOpen) { bar.innerHTML = ''; return; }
+ if (!s || !q || !reminderOpen) {
+  if (reminderLightingBarHTML !== '') { bar.innerHTML = ''; reminderLightingBarHTML = ''; }
+  return;
+ }
  const scenes = C.lightingScenes(s);
  const preview = activePreviewScene(s);
  const lx = C.lightingStateAt(s, q, current, preview);
@@ -148,7 +153,7 @@ function renderReminderLightingControls() {
    <span>${esc(tr(sc.name))}</span>
   </button>`
  ).join('');
- bar.innerHTML = `<div class="lx-desk-strip">
+ const nextHTML = `<div class="lx-desk-strip">
   <div class="lx-strip-top">
    <span class="lx-status-pill ${preview ? 'is-preview' : ''}">${esc(statusText)}</span>
    ${preview ? `<button type="button" class="tiny gold" data-action="reminder-trylight-clear">${esc(tr('恢复跟随'))}</button>` : ''}
@@ -158,6 +163,10 @@ function renderReminderLightingControls() {
   ${readout}
   <div class="lx-preset-row" role="group" aria-label="${esc(tr('试灯预设'))}">${presetChips}</div>
  </div>`;
+ if (nextHTML !== reminderLightingBarHTML) {
+  bar.innerHTML = nextHTML;
+  reminderLightingBarHTML = nextHTML;
+ }
 }
 
 function updateReminderLightingVisual() {
@@ -180,7 +189,9 @@ function previewReminderCuePreroll() {
  const startAt = Math.max(0, target.at - 5);
  pause();
  seek(startAt);
- void play(true, !q.audio || (!audioPlayable() && audioState !== 'loading'));
+ blurActiveButton();
+ const stemsReady = typeof StagebookMixer !== 'undefined' && StagebookMixer.isStemsActive();
+ void play(true, !stemsReady && (!q.audio || (!audioPlayable() && audioState !== 'loading')));
  toast(ui`从 ${fmt(startAt)} 预演「${target.cue.text}」`);
 }
 

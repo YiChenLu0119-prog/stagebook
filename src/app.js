@@ -10,9 +10,11 @@ function captureAppTemplate(){
  return '<!doctype html>\n'+template.outerHTML;
 }
 const esc=escapeHTML,appHTML=captureAppTemplate();
+function setText(el,val){const s=String(val??'');if(el&&el.textContent!==s)el.textContent=s;}
+function blurActiveButton(){const ae=document.activeElement;if(ae&&String(ae.tagName||'').toUpperCase()==='BUTTON')ae.blur?.();}
 const palette=['#376f7b','#a96c52','#8a718e','#72845a','#c19b4b','#5c7fac','#aa6078','#6e8a83'];
 let lib=C.clone(PAYLOAD.demo),showId=lib.shows[0]?.id,songId=lib.shows[0]?.songs[0]?.id;
-let current=0,playing=false,rate=1,audio=new Audio(),audioURL=null,audioDuration=0,lastClock=0,frame=0,countdownTimer=null;
+let current=0,playing=false,playStarting=false,rate=1,audio=new Audio(),audioURL=null,audioDuration=0,lastClock=0,frame=0,countdownTimer=null;
 let leftTab='songs',bottomTab='timeline',rehearsal=false,singing=false,lastCastMode='rehearse',focusActor='',tool='select',rotation=0,zoom=1,selected=[],inspect={type:'song',id:songId},selectedCue=null;
 let editVersion=0;
 let dirty=false,history=[],future=[],historyFiles=[],futureFiles=[],rootDir=null,diskSnapshots=new Map(),resources=new Map(),pendingAssets=new Map(),issuesCache=[],loop=null,lastNoteKey='',restoring=false;
@@ -88,6 +90,7 @@ function cloneLibraryForUndo(source,full=false){
    if(s.stage)copy.stage=fastClone(s.stage);
    if(s.actors)copy.actors=fastClone(s.actors);
    if(s.props)copy.props=fastClone(s.props);
+   if(s.lightingScenes)copy.lightingScenes=fastClone(s.lightingScenes);
    if(s.rehearsalList)copy.rehearsalList=fastClone(s.rehearsalList);
    if(s.handoff)copy.handoff=fastClone(s.handoff);
    if(Array.isArray(s.versions))copy.versions=[...s.versions];
@@ -118,14 +121,14 @@ async function switchSong(id){
  saveSongVisit();if(singing)singingSongWillChange();
  if(typeof releaseRefPipUrl==='function')releaseRefPipUrl();
  songId=id;pause();resetTransportLoop();selected=[];prepareHumanScene();beginSongVisit(previousActor);
- renderAll();await loadAudio();if(typeof StagebookMixer!=='undefined')await StagebookMixer.loadStemsForCurrentSong();renderAll();
+ renderAll();await loadAudio();renderAll();
 }
 async function switchShow(id){
  if(id===showId)return;
  saveSongVisit();if(singing)singingSongWillChange();
  if(typeof releaseRefPipUrl==='function')releaseRefPipUrl();
  showId=id;songId=show()?.songs[0]?.id;pause();resetTransportLoop();selected=[];prepareHumanScene();beginSongVisit();
- renderAll();await loadAudio();if(typeof StagebookMixer!=='undefined')await StagebookMixer.loadStemsForCurrentSong();renderAll();
+ renderAll();await loadAudio();renderAll();
 }
 function renderAll(){
  if(!song())return;
@@ -166,7 +169,7 @@ function renderAll(){
  $('#toolInitial').classList.toggle('selected',tool==='initial');$('#toolSelect').classList.toggle('selected',tool==='select');
  $('#stageHint').textContent=inspect.type==='move'&&!rehearsal?tr('点选经过点后按 Delete 删除 · 右键添加节点'):rehearsal?tr('选择你的角色，跟着音乐排练'):tool==='initial'?tr('拖动演员，摆好开场位置'):stagePhase==='start'?tr('正在查看起点 · 切到「落点」继续编排'):selected.length?tr('拖演员改位置 · 拖路线圆点改弯度'):tr('拖动演员摆位 · Shift 多选');
  issuesCache=C.issues(show(),song());$('#issuesButton').textContent=issuesCache.length?ui`${issuesCache.length} 处待检查`:tr('检查走台');$('#issuesButton').classList.toggle('warning',issuesCache.some(i=>i.level==='error'));
- renderLeft();renderStage();renderInspector();renderBottom();updateTransport();renderEditorBar();renderLyricsDock();renderHandoff();renderSinging();renderSongVideo();renderReminder();if(typeof renderShowMode==='function')renderShowMode();if(typeof StagebookMixer!=='undefined')StagebookMixer.renderMixerStatus();if(typeof renderRefPip==='function')renderRefPip();if(typeof renderStageFormationBar==='function')renderStageFormationBar();if(typeof renderEmptySongCoach==='function')renderEmptySongCoach();if(typeof renderTapEditBar==='function')renderTapEditBar();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();if(typeof StagebookStorage!=='undefined')StagebookStorage.updateStorageBadge();
+ renderLeft();renderStage();renderInspector();renderBottom();updateTransport();renderEditorBar();renderLyricsDock();renderHandoff();renderSinging();renderSongVideo();renderReminder();if(typeof renderShowMode==='function')renderShowMode();if(typeof StagebookMixer!=='undefined')StagebookMixer.renderMixerStatus();if(typeof renderRefPip==='function')renderRefPip();if(typeof renderStageFormationBar==='function')renderStageFormationBar();if(typeof renderEmptySongCoach==='function')renderEmptySongCoach();if(typeof renderTapEditBar==='function')renderTapEditBar();if(typeof syncWorkspaceViewTransitions==='function')syncWorkspaceViewTransitions();if(typeof StagebookDesktopBridge!=='undefined')StagebookDesktopBridge.syncDesktopState();if(typeof StagebookStorage!=='undefined')StagebookStorage.updateStorageBadge();
 }
 function renderLeft(){
  const leftContent=$('#leftContent'),leftScroll=leftContent.scrollTop;
@@ -220,10 +223,11 @@ function renderStage(){
  const svg=$('#stage'),{width,height}=stageViewBounds(s.stage);
  const frozen=drag?.viewBox?.split(' ').map(Number),vw=frozen?.[2]||(rotation%180?height:width)/zoom,vh=frozen?.[3]||(rotation%180?width:height)/zoom;const visualScale=Math.max(.2,Math.min(svg.clientWidth/vw,svg.clientHeight/vh));svg.setAttribute('viewBox',`${-vw/2} ${-vh/2} ${vw} ${vh}`);
  $('#rotationLabel').textContent=rotation+'°';
- if(typeof stageView25D!=='undefined'&&stageView25D&&typeof renderStage25DHTML==='function'){
-  svg.innerHTML=renderStage25DHTML(s,q,visualScale,vw,vh);
+ const p25d=typeof stage25DProgress==='number'?stage25DProgress:(typeof stageView25D!=='undefined'&&stageView25D?1:0);
+ if(p25d>0.001&&typeof renderStage25DHTML==='function'){
+  svg.innerHTML=renderStage25DHTML(s,q,visualScale,vw,vh,p25d);
   const eventList=C.events(q),chosen=!rehearsal&&!playing&&stagePhase!=='live'&&tool!=='initial'&&eventList.find(e=>e.cue.id===selectedCue),currentEvent=eventList.filter(e=>e.start<=current).at(-1);
-  $('#currentCue').textContent=tool==='initial'?tr('起始站位'):(!playing&&stagePhase!=='live'&&chosen?chosen:currentEvent)?.cue.title||tr('起始站位');
+  setText($('#currentCue'),tool==='initial'?tr('起始站位'):(!playing&&stagePhase!=='live'&&chosen?chosen:currentEvent)?.cue.title||tr('起始站位'));
   if(typeof renderStageFormationBar==='function')renderStageFormationBar();
   if(typeof renderEmptySongCoach==='function')renderEmptySongCoach();
   return;
@@ -422,19 +426,21 @@ function updatePlayhead(){
  handle?.setAttribute('aria-valuetext',fmt(current));
 }
 function updateTransport(){
- $('#currentTime').textContent=fmt(current);$('#totalTime').textContent='/ '+fmt(time());$('#playButton').textContent=playing?'Ⅱ':'▶';
- const pauses=stepPausesEnabled(),pauseButton=$('#stepPauseButton');pauseButton.textContent=pauses?tr('逐步暂停'):tr('连续播放');pauseButton.classList.toggle('selected',!pauses);pauseButton.setAttribute('aria-pressed',String(pauses));pauseButton.title=pauses?tr('点击统一关闭本场全部曲目的步骤结束暂停'):tr('点击恢复各步骤原有的暂停设置');
+ const activePlay=playing||playStarting||!!countdownTimer;
+ setText($('#currentTime'),fmt(current));setText($('#totalTime'),'/ '+fmt(time()));setText($('#playButton'),activePlay?'Ⅱ':'▶');
+ const pauses=stepPausesEnabled(),pauseButton=$('#stepPauseButton');setText(pauseButton,pauses?tr('逐步暂停'):tr('连续播放'));pauseButton.classList.toggle('selected',!pauses);pauseButton.setAttribute('aria-pressed',String(pauses));pauseButton.title=pauses?tr('点击统一关闭本场全部曲目的步骤结束暂停'):tr('点击恢复各步骤原有的暂停设置');
  renderAudioStatus();
  updateStageFullscreenControls();$('#loopButton').classList.toggle('selected',!!loop);updatePlayhead();updateLyricsFocus();updateSingingFocus();updateReminder();if(typeof updateShowModeLive==='function')updateShowModeLive();updateLoopControls();
  if(typeof StagebookMixer!=='undefined')StagebookMixer.renderMixerStatus();
+ if(typeof updateRefPipTransport==='function')updateRefPipTransport();
  if(songResumeOffer&&(current>.05||playing))renderSongResume();
 }
 function setStepPauses(enabled){
  if(stepPausesEnabled()===enabled)return;
  mutate(()=>show().pauseAtSteps=enabled,false);updateTransport();renderInspector();toast(enabled?tr('已恢复各步骤原有的暂停设置。'):tr('本场全部曲目已切为连续播放；预览本步仍会在结束时停止。'));
 }
-function pause(){audioPlayGeneration++;playing=false;audio.pause();if(typeof StagebookMixer!=='undefined')StagebookMixer.stopPlayback();cancelAnimationFrame(frame);clearInterval(countdownTimer);countdownTimer=null;$('#countdownOverlay').classList.add('hidden');if(typeof stopLiveTapDance==='function')stopLiveTapDance();if(typeof syncRefPipVideo==='function')syncRefPipVideo();updateTransport();if(song())renderEditorBar();}
-function positionMusicCursor(t){const value=Number.isFinite(t)?t:0;current=Math.max(0,Math.min(rehearsal||playing||reminderOpen||(typeof showModeOpen!=='undefined'&&showModeOpen)?playbackEnd():86400,value));if(!rehearsal&&!playing&&!reminderOpen&&!(typeof showModeOpen!=='undefined'&&showModeOpen))ensureTimelineRange(current);const stemsActive=typeof StagebookMixer!=='undefined'&&StagebookMixer.isStemsActive();if(stemsActive&&!audioSilentMode){if(playing)void StagebookMixer.startPlayback(current,rate);}else if(audioPlayable()&&!audioSilentMode)try{audio.currentTime=Math.min(current,audioDuration||current);if(playing&&audio.paused&&current<audioDuration)audio.play().catch(()=>{if(playing){pause();toast(tr('音乐未能继续播放，请重新点播放。'));}});}catch{}if(typeof syncRefPipVideo==='function')syncRefPipVideo(true);lastClock=performance.now();}
+function pause(){audioPlayGeneration++;playing=false;playStarting=false;singleStepEnd=null;if(typeof cancelShowPendingPlayback==='function')cancelShowPendingPlayback();audio.pause();if(typeof StagebookMixer!=='undefined')StagebookMixer.stopPlayback();cancelAnimationFrame(frame);clearInterval(countdownTimer);countdownTimer=null;$('#countdownOverlay').classList.add('hidden');if(typeof stopLiveTapDance==='function')stopLiveTapDance();if(typeof syncRefPipVideo==='function')syncRefPipVideo();updateTransport();if(song())renderEditorBar();}
+function positionMusicCursor(t){const value=Number.isFinite(t)?t:0;current=Math.max(0,Math.min(rehearsal||playing||reminderOpen||(typeof showModeOpen!=='undefined'&&showModeOpen)?playbackEnd():86400,value));if(!rehearsal&&!playing&&!reminderOpen&&!(typeof showModeOpen!=='undefined'&&showModeOpen))ensureTimelineRange(current);const stemsActive=typeof StagebookMixer!=='undefined'&&StagebookMixer.isStemsActive();if(stemsActive&&!audioSilentMode){if(playing)void StagebookMixer.startPlayback(current,rate);}else if(audioPlayable()&&!audioSilentMode)try{audio.currentTime=Math.min(current,audioDuration||current);if(playing&&audio.paused&&current<audioDuration){const gen=audioPlayGeneration,player=audio;Promise.resolve(player.play()).then(()=>{if(gen!==audioPlayGeneration||player!==audio||!playing)player.pause();}).catch(()=>{if(gen===audioPlayGeneration&&playing){pause();toast(tr('音乐未能继续播放，请重新点播放。'));}});}}catch{}if(typeof syncRefPipVideo==='function')syncRefPipVideo(true);lastClock=performance.now();}
 function seek(t,{preview=false}={}){
  if(!rehearsal&&tool==='initial'&&t>0){tool='select';selected=[];inspect={type:'song',id:songId};}
  stagePhase='live';positionMusicCursor(t);syncPlaybackContext();
@@ -445,17 +451,19 @@ function seek(t,{preview=false}={}){
  else if(rehearsal&&typeof updateRehearsalBeatHUD==='function')updateRehearsalBeatHUD();
 }
 async function play(immediate=false,silent=false){
- if(playing||countdownTimer){pause();return;}const request=++audioPlayGeneration,identity=song();
+ if(playing||countdownTimer||playStarting){pause();return;}const request=++audioPlayGeneration,identity=song();
+ playStarting=true;updateTransport();
  const useStems=typeof StagebookMixer!=='undefined'&&StagebookMixer.isStemsActive(identity);
- if(!useStems&&identity.audio&&!silent){if(audioState==='loading')await audioReady;if(request!==audioPlayGeneration||identity!==song())return;if(!audioPlayable()){toast(tr('音乐未连接，请连接音乐或点「静音走台」。'));return;}}
+ if(!useStems&&identity.audio&&!silent){if(audioState==='loading')await audioReady;if(request!==audioPlayGeneration||identity!==song())return;if(!audioPlayable()){playStarting=false;updateTransport();toast(tr('音乐未连接，请连接音乐或点「静音走台」。'));return;}}
  stagePhase='live';tool='select';audioSilentMode=silent;const range=singleStepEnd===null?activeTransportLoop():null;if(range&&(current<range.start||current>=range.end))seek(range.start);if(syncPlaybackContext()){renderInspector();renderBottom();}renderEditorBar();if(current>=playbackEnd()-.01)seek(loop?.start||0);
- const count=+$('#leadIn').value;if(count&&!immediate){let n=count;$('#countdownOverlay').textContent=n;$('#countdownOverlay').classList.remove('hidden');countdownTimer=setInterval(()=>{n--;if(n<=0){clearInterval(countdownTimer);countdownTimer=null;$('#countdownOverlay').classList.add('hidden');play(true,silent);}else $('#countdownOverlay').textContent=n;},1000);return;}
- playing=true;lastClock=performance.now();
+ const count=+$('#leadIn').value;if(count&&!immediate){playStarting=false;let n=count;$('#countdownOverlay').textContent=n;$('#countdownOverlay').classList.remove('hidden');countdownTimer=setInterval(()=>{n--;if(n<=0){clearInterval(countdownTimer);countdownTimer=null;$('#countdownOverlay').classList.add('hidden');play(true,silent);}else $('#countdownOverlay').textContent=n;},1000);updateTransport();return;}
+ playing=true;playStarting=false;lastClock=performance.now();updateTransport();
  if(useStems&&!silent){
   audio.pause();
   await StagebookMixer.startPlayback(current,rate);
- }else if(audioPlayable()&&!silent&&current<audioDuration){const player=audio;player.currentTime=current;player.playbackRate=rate;player.preservesPitch=true;try{await startAudioPlayback(player);if(request!==audioPlayGeneration||player!==audio||!playing){player.pause();return;}beginAudioProgress(player);}catch(e){if(request!==audioPlayGeneration)return;playing=false;if(e.name==='TimeoutError'){player.pause();audioState='error';audioError=tr('音乐启动超时，请重新连接 MP3。');}updateTransport();toast(e.name==='NotAllowedError'?tr('浏览器尚未允许播放音乐，请再点一次播放。'):tr('音乐播放失败，请重新连接音乐。'));return;}}
- if(request!==audioPlayGeneration)return;lastClock=performance.now();if(typeof syncRefPipVideo==='function')syncRefPipVideo(true);updateTransport();renderEditorBar();frame=requestAnimationFrame(tick);
+  if(request!==audioPlayGeneration||!playing){StagebookMixer.stopPlayback();return;}
+ }else if(audioPlayable()&&!silent&&current<audioDuration){const player=audio;player.currentTime=current;player.playbackRate=rate;player.preservesPitch=true;try{await startAudioPlayback(player);if(request!==audioPlayGeneration||player!==audio||!playing){player.pause();return;}beginAudioProgress(player);}catch(e){if(request!==audioPlayGeneration)return;playing=false;playStarting=false;if(e.name==='TimeoutError'){player.pause();audioState='error';audioError=tr('音乐启动超时，请重新连接 MP3。');}updateTransport();toast(e.name==='NotAllowedError'?tr('浏览器尚未允许播放音乐，请再点一次播放。'):tr('音乐播放失败，请重新连接音乐。'));return;}}
+ if(request!==audioPlayGeneration||!playing)return;lastClock=performance.now();if(typeof syncRefPipVideo==='function')syncRefPipVideo(true);updateTransport();renderEditorBar();cancelAnimationFrame(frame);frame=requestAnimationFrame(tick);
 }
 
 function tick(now){
@@ -464,12 +472,12 @@ function tick(now){
  const inShow=typeof showModeOpen!=='undefined'&&showModeOpen;
  let stop=singleStepEnd===null&&!transportRange&&!singing&&!reminderOpen&&!inShow&&stepPausesEnabled()?C.events(song()).map(e=>({...e,end:C.cuePlaybackEnd(e)})).sort((a,b)=>a.end-b.end).find(e=>e.cue.stopAfter&&e.end>before+.001&&e.end<=current):null;
  if(stop){seek(stop.end);pause();if(!rehearsal)chooseStep(stop.cue.id,'end',true,true);return;}
- if(loop&&current>=loop.end&&!(loop.transport&&!transportRange)){if(transportRange&&!operationPrefs.repeatLoop){pause();seek(loop.start);return;}seek(loop.start);if(stemsActive&&!audioSilentMode)void StagebookMixer.startPlayback(current,rate);else if(audioPlayable()&&!audioSilentMode&&current<audioDuration)audio.play().catch(()=>{if(playing){pause();toast(tr('音乐未能继续播放，请重新点播放。'));}});}else if(current>=playbackEnd()){if(inShow&&typeof advanceShowToNextSong==='function'){void advanceShowToNextSong();return;}seek(playbackEnd());pause();return;}
+ if(loop&&current>=loop.end&&!(loop.transport&&!transportRange)){if(transportRange&&!operationPrefs.repeatLoop){pause();seek(loop.start);return;}seek(loop.start);if(stemsActive&&!audioSilentMode)void StagebookMixer.startPlayback(current,rate);else if(audioPlayable()&&!audioSilentMode&&current<audioDuration){const gen=audioPlayGeneration,player=audio;Promise.resolve(player.play()).then(()=>{if(gen!==audioPlayGeneration||player!==audio||!playing)player.pause();}).catch(()=>{if(gen===audioPlayGeneration&&playing){pause();toast(tr('音乐未能继续播放，请重新点播放。'));}});}}else if(current>=playbackEnd()){if(inShow&&typeof advanceShowToNextSong==='function'){void advanceShowToNextSong();return;}seek(playbackEnd());pause();return;}
  if(syncPlaybackContext()){renderInspector();renderEditorBar();renderBottom();}
  if(typeof tapDanceId!=='undefined'&&tapDanceId){const liveFx=(song()?.stageEffects||[]).find(f=>f.id===tapDanceId);if(liveFx&&current>liveFx.start)liveFx.end=Math.max(timeRound(liveFx.start+.4),timeRound(current));}
  if(!tick.lastRender||now-tick.lastRender>(rehearsal?20:33)){if(!reminderOpen&&!inShow)renderStage();updateTransport();if(typeof syncRefPipVideo==='function')syncRefPipVideo();if(rehearsal&&typeof updateRehearsalBeatHUD==='function')updateRehearsalBeatHUD();tick.lastRender=now;}
  const key=C.moveEvents(song()).filter(e=>e.start<=current&&e.end>=current).map(e=>e.move.id).join('|')+'|'+currentLyric()?.id;
- if(rehearsal&&key!==lastNoteKey){renderRehearsal();lastNoteKey=key;}else if(rehearsal){const next=C.moveEvents(song()).find(e=>e.start>current+.02&&e.move.entityId===focusActor);if($('#nextCountdown')){$('#nextCountdown').textContent=next?(next.start-current).toFixed(1)+tr(' 秒'):'—';$('#nextCountdown').closest('.rehearsal-card')?.classList.toggle('urgent',!!next&&next.start-current<=3);}}
+ if(rehearsal&&key!==lastNoteKey){renderRehearsal();lastNoteKey=key;}else if(rehearsal){const next=C.moveEvents(song()).find(e=>e.start>current+.02&&e.move.entityId===focusActor);if($('#nextCountdown')){setText($('#nextCountdown'),next?(next.start-current).toFixed(1)+tr(' 秒'):'—');$('#nextCountdown').closest('.rehearsal-card')?.classList.toggle('urgent',!!next&&next.start-current<=3);}}
  if(bottomTab==='lyrics'&&key!==tick.lyricKey){renderBottom();tick.lyricKey=key;}
  frame=requestAnimationFrame(tick);
 }
@@ -534,10 +542,11 @@ document.addEventListener('click',async ev=>{
 $('#closeDialog').onclick=closeModal;
 $('#dialog').addEventListener('close',()=>{restoring=false;$('#dialog').classList.remove('faq-dialog');});
 function svgPoint(e){
- if(typeof stageView25D!=='undefined'&&stageView25D&&typeof unproject25D==='function'){
+ const p25d=typeof stage25DProgress==='number'?stage25DProgress:(typeof stageView25D!=='undefined'&&stageView25D?1:0);
+ if(p25d>0.001&&typeof unproject25D==='function'){
   const g=$('#scene25d');if(!g)return {x:0,y:0};
   const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(g.getScreenCTM().inverse());
-  return unproject25D(p.x,p.y,show().stage);
+  return unproject25D(p.x,p.y,show().stage,p25d);
  }
  const g=$('#scene');if(!g)return {x:0,y:0};const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(g.getScreenCTM().inverse());return{x:Math.round(p.x*10)/10,y:Math.round(p.y*10)/10};
 }
@@ -684,7 +693,15 @@ $('#stage').addEventListener('pointermove',ev=>{
   const [i,key]=drag.handle.split(':');const points=drag.kind==='boundary'?show().stage.boundary:target()?.points;if(points){const dest=key==='point'?points[+i]:points[+i][key];dest.x=snapToGrid?Math.round(p.x):p.x;dest.y=snapToGrid?Math.round(p.y):p.y;changed();}
  }else {const lo={x:Math.min(p.x,drag.origin.x),y:Math.min(p.y,drag.origin.y)},hi={x:Math.max(p.x,drag.origin.x),y:Math.max(p.y,drag.origin.y)};selected=[...new Set([...drag.previous,...activeEntities().filter(e=>{const pos=viewPosition(e.id);return pos&&pos.x>=lo.x&&pos.x<=hi.x&&pos.y>=lo.y&&pos.y<=hi.y;}).map(e=>e.id)])];inspect={type:selected.length>1?'group':selected.length?'entity':'cue',id:selected.length===1?selected[0]:selectedCue};}
  renderStage();
- if(drag.kind==='box')$('#scene').insertAdjacentHTML('beforeend',`<rect x="${Math.min(p.x,drag.origin.x)}" y="${Math.min(p.y,drag.origin.y)}" width="${Math.abs(dx)}" height="${Math.abs(dy)}" fill="#9c7b3520" stroke="#9c7b35" stroke-width=".3"/>`);
+ if(drag.kind==='box'){
+  const lo={x:Math.min(p.x,drag.origin.x),y:Math.min(p.y,drag.origin.y)},hi={x:Math.max(p.x,drag.origin.x),y:Math.max(p.y,drag.origin.y)};
+  const p25d=typeof stage25DProgress==='number'?stage25DProgress:(typeof stageView25D!=='undefined'&&stageView25D?1:0);
+  if(p25d>0.001&&$('#scene25d')&&typeof poly25D==='function'){
+   $('#scene25d').insertAdjacentHTML('beforeend',`<path d="${poly25D([[lo.x,lo.y,0],[hi.x,lo.y,0],[hi.x,hi.y,0],[lo.x,hi.y,0]],show().stage,p25d)}" fill="#9c7b3528" stroke="#e8b959" stroke-width=".45" pointer-events="none"/>`);
+  }else if($('#scene')){
+   $('#scene').insertAdjacentHTML('beforeend',`<rect x="${lo.x}" y="${lo.y}" width="${Math.abs(dx)}" height="${Math.abs(dy)}" fill="#9c7b3520" stroke="#9c7b35" stroke-width=".3"/>`);
+  }
+ }
 });
 $('#stage').addEventListener('pointerup',()=>{if(!drag)return;const prev=drag,moved=prev.started;if(moved)lastStageTap=null;drag=null;if(prev.kind==='hand-prop'&&moved&&typeof commitHandPropDrop==='function'){snapshot();commitHandPropDrop(prev.id,prev.curPos,prev.dropTarget);renderAll();return;}if(moved)renderAll();else{renderStage();renderInspector();renderEditorBar();if(bottomTab==='timeline')renderTimeline();if(leftTab!=='songs')renderLeft();}});
 $('#stage').addEventListener('pointercancel',()=>{drag=null;lastStageTap=null;renderAll();});
@@ -697,6 +714,7 @@ async function deleteProductionEntity(s,en){
  mutate(()=>{
   s.actors=s.actors.filter(actor=>actor.id!==id);
   s.props=s.props.filter(prop=>prop.id!==id);
+  if(s.lightingScenes){for(const sc of s.lightingScenes)if(sc.actorId===id){sc.actorId=null;if(sc.spotTarget==='actor')sc.spotTarget='off';}}
   for(const q of s.songs){
    q.castIds=q.castIds.filter(actorId=>actorId!==id);
    q.propIds=q.propIds.filter(propId=>propId!==id);
@@ -771,7 +789,7 @@ async function action(a){
  if(a==='session-list'){openSessionList();return;}
  if(a==='session-actor'){openSessionList(focusActor);return;}
  if(a==='session-unlink'){unlinkSessionAnnotation();return;}
- if(a==='play'){await play();return;}
+ if(a==='play'){singleStepEnd=null;await play();return;}
  if(a==='seek-time'){goToTimeDialog();return;}
  if(a==='stage-fullscreen'){await toggleStageFullscreen();return;}
  if(a==='layout-stage'){toggleStageFocus();return;}
@@ -818,7 +836,6 @@ case 'team-sync':if(typeof StagebookTeam!=='undefined')await StagebookTeam.teamS
  case 'song-settings':case 'inspect-song':pause();rehearsal=false;inspectObject('song-settings',songId);break;
  case 'show-settings':rehearsal=false;inspectObject('show',showId);break;
  case 'stage-settings':rehearsal=false;inspectObject('stage',showId);break;
- case 'play':singleStepEnd=null;await play();break;
  case 'previous':nextStep(-1);break;
  case 'next':nextStep(1);break;
  case 'loop':loopDialog();break;
@@ -874,7 +891,7 @@ function locateIssue(index){
 function issuesDialog(){pause();issuesCache=C.issues(show(),song());modal(tr('本曲目检查'),ui`<p class="context-tip">已暂停播放。点击一项，直接修改对应演员的路线或时间。</p>`+issuesCache.map((i,n)=>{const c=issueContext(i);return ui`<button class="issue full ${i.level==='warning'?'warn':''}" data-issue="${n}"><b>${esc(c.label)}</b><span>${esc(c.text)}</span><small>定位并修改 →</small></button>`;}).join('')+(issuesCache.length?'':tr('<div class="empty">✓ 当前曲目未发现编排错误</div>')));}
 function viewDialog(){modal(tr('调整工作区'),ui`<div class="stack"><label><input type="checkbox" id="viewLeft" ${!$('#workspace').classList.contains('noleft')?'checked':''}> 曲目／角色／道具列表</label><label><input type="checkbox" id="viewRight" ${!$('#workspace').classList.contains('noright')?'checked':''}> 详情、备注与演员提示</label><label><input type="checkbox" id="viewBottom" ${!$('#workspace').classList.contains('nobottom')?'checked':''}> 时间轴和歌词区域</label></div><p class="footer-note">拖动面板之间的分隔线调整大小。隐藏面板后，舞台自动占据释放的空间。隐藏时间轴时仍可用空格播放／暂停，方向键逐步查看。</p><button id="viewReset">恢复默认布局</button>`);for(const [id,cls]of [['viewLeft','noleft'],['viewRight','noright'],['viewBottom','nobottom']])$('#'+id).onchange=e=>$('#workspace').classList.toggle(cls,!e.target.checked);$('#viewReset').onclick=()=>{$('#workspace').className='workspace';document.documentElement.style.removeProperty('--left');document.documentElement.style.removeProperty('--right');document.documentElement.style.removeProperty('--bottom');stageFocusPrevious=null;timelineHeightPrevious=null;updateLayoutControls();closeModal();renderStage();if(bottomTab==='timeline')renderTimeline();};}
 function loopDialog(){modal(tr('局部循环'),ui`<div class="two"><label class="field"><span>开始秒数</span><input id="loopStart" type="number" min="0" step=".1" value="${activeTransportLoop()?.start??current}"></label><label class="field"><span>结束秒数</span><input id="loopEnd" type="number" min="0" step=".1" value="${activeTransportLoop()?.end??Math.min(time(),current+12)}"></label></div><div class="dialogactions"><button id="clearLoop">关闭循环</button><button id="setLoop" class="gold">启用循环</button></div>`);$('#clearLoop').onclick=()=>{markTransportLoop('clear');closeModal();};$('#setLoop').onclick=()=>{const start=+$('#loopStart').value,end=+$('#loopEnd').value;if(!(end>start&&start>=0&&end<=time()))return toast(tr('结束时间需大于开始时间，且在本曲目范围内。'));setTransportLoop(start,end);seek(start);closeModal();updateTransport();};}
-function playbackDialog(){modal(tr('排练播放设置'),ui`<label class="smallcheck"><input type="checkbox" id="modalStepPauses" ${stepPausesEnabled()?'checked':''}>允许步骤结束后暂停</label><p class="footer-note">关闭后，本场所有曲目连续播放；各步骤原有的暂停设置会保留。「预览本步」仍在本步结束时停止。</p><label class="field"><span>播放速度</span><select id="modalSpeed">${[.5,.75,1,1.25,1.5].map(v=>`<option value="${v}" ${rate===v?'selected':''}>${v}×</option>`).join('')}</select></label><label class="field"><span>开始前倒数</span><select id="modalLead">${[0,3,5].map(v=>`<option value="${v}" ${+$('#leadIn').value===v?'selected':''}>${v?v+tr(' 秒'):tr('无')}</option>`).join('')}</select></label><button data-action="loop">设置局部循环</button>`);$('#modalStepPauses').onchange=e=>setStepPauses(e.target.checked);$('#modalSpeed').onchange=e=>{rate=+e.target.value;audio.playbackRate=rate;audio.preservesPitch=true;$('#speed').value=rate;};$('#modalLead').onchange=e=>$('#leadIn').value=e.target.value;}
+function playbackDialog(){modal(tr('排练播放设置'),ui`<label class="smallcheck"><input type="checkbox" id="modalStepPauses" ${stepPausesEnabled()?'checked':''}>允许步骤结束后暂停</label><p class="footer-note">关闭后，本场所有曲目连续播放；各步骤原有的暂停设置会保留。「预览本步」仍在本步结束时停止。</p><label class="field"><span>播放速度</span><select id="modalSpeed">${[.5,.75,1,1.25,1.5].map(v=>`<option value="${v}" ${rate===v?'selected':''}>${v}×</option>`).join('')}</select></label><label class="field"><span>开始前倒数</span><select id="modalLead">${[0,3,5].map(v=>`<option value="${v}" ${+$('#leadIn').value===v?'selected':''}>${v?v+tr(' 秒'):tr('无')}</option>`).join('')}</select></label><button data-action="loop">设置局部循环</button>`);$('#modalStepPauses').onchange=e=>setStepPauses(e.target.checked);$('#modalSpeed').onchange=e=>{rate=+e.target.value;audio.playbackRate=rate;audio.preservesPitch=true;$('#speed').value=rate;if(typeof StagebookMixer!=='undefined')StagebookMixer.updateRate(rate);if(typeof syncRefPipVideo==='function')syncRefPipVideo();};$('#modalLead').onchange=e=>$('#leadIn').value=e.target.value;}
 function shiftDialog(){modal(tr('整体调整时间'),ui`<p class="muted">移动指定秒数之后的走台、歌词和有时间的备注。只适用于按时间编排；不会剪辑或移动 MP3。</p><div class="two"><label class="field"><span>从多少秒开始</span><input id="shiftFrom" type="number" value="${current}" min="0"></label><label class="field"><span>移动多少秒（负数为提前）</span><input id="shiftBy" type="number" value="2" step=".1"></label></div><button id="applyShift" class="gold">应用调整</button>`);$('#applyShift').onclick=()=>{if(song().mode!=='timed')return toast(tr('先在曲目设置切换为按时间编排。'));const from=+$('#shiftFrom').value,by=+$('#shiftBy').value;mutate(()=>{for(const c of song().cues)if(c.at>=from)c.at=Math.max(0,c.at+by);for(const l of song().lyrics){if(l.start>=from){l.start=Math.max(0,l.start+by);l.end=Math.max(l.start,l.end+by);}}for(const n of song().annotations)if(n.start!=null&&n.start>=from){n.start=Math.max(0,n.start+by);if(n.end!=null)n.end=Math.max(n.start,n.end+by);}});closeModal();};}
 function jsonStageDialog(){modal(tr('舞台坐标文本'),ui`<p class="muted">直线节点使用 x、y；曲线目标节点额外包含 c1、c2 两个控制点。此舞台由本场所有曲目共用。</p><textarea id="stageJSON" class="importarea" style="height:350px">${esc(JSON.stringify(show().stage,null,2))}</textarea><div class="dialogactions"><button id="applyStage" class="gold">应用舞台</button></div>`);$('#applyStage').onclick=()=>{try{const stage=JSON.parse($('#stageJSON').value),temp=C.clone(lib);temp.shows.find(s=>s.id===showId).stage=stage;C.checkStructure(temp);mutate(()=>show().stage=stage);closeModal();}catch(e){toast(e.message);}};}
 function parseLyrics(text){
